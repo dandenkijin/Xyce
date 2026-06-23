@@ -1,0 +1,5 @@
+[project]
+name = "xyce-mcp-server"
+version = "1.0.0"
+description = "Model Context Protocol Integration Server for Xyce Simulation Workflows"
+dependencies = ["mcp>=0.1.0", "pydantic>=2.0.0", "pandas>=2.0.0"]

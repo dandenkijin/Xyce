@@ -1116,6 +1116,8 @@ AC_CONFIG_FILES([Makefile
  src/MultiTimePDEPKG/Makefile 
  utils/Makefile
  utils/XyceCInterface/Makefile 
+ utils/mcp_server/Makefile
+ utils/mcp_server/xyce_mcp.py
  src/test/Makefile
  src/test/DeviceInterface/Makefile
  src/test/FFTInterface/Makefile

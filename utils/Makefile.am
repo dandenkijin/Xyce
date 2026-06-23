@@ -1,4 +1,7 @@
 SUBDIRS = XyceCInterface
+if BUILD_MCP
+SUBDIRS += mcp
+endif
 
 bin_SCRIPTS = $(MAYBE_SCRIPTS)
 EXTRA_SCRIPTS=buildxyceplugin

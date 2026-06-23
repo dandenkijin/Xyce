@@ -100,7 +100,10 @@ if(Xyce_TEST_BINARIES)
   add_subdirectory(src/test)
 endif()
 
+option(Xyce_ENABLE_MCP "Build and install the Model Context Protocol server utility" OFF)
+
 add_subdirectory(utils)
+
 
 # add in unit tests subdirectory if it exists
 if ( EXISTS ${Xyce_SOURCE_DIR}/Xyce_UnitTests)
@@ -187,8 +190,8 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
 endif()
 message(DEBUG "[DBG]: CMAKE_INSTALL_PREFIX: ${CMAKE_INSTALL_PREFIX}")
 
-# this causes the creation of CPackConfig.cmake and CPackSourceConfig.cmake 
-# logic for setting package options is set based on 
+# this causes the creation of CPackConfig.cmake and CPackSourceConfig.cmake
+# logic for setting package options is set based on
 # cmake/feature_modes.cmake
 # cmake/CPackConfig.cmake
 include(CPack)

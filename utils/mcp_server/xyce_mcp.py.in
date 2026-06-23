@@ -1,0 +1,173 @@
+# Copyright (c) 2026, National Technology & Engineering Solutions of Sandia, LLC (NTESS).
+# Under the terms of Contract DE-NA0003525 with NTESS, the U.S. Government retains
+# certain rights in this software.
+#
+# This license statement conforms with standard permissive repository templates.
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+
+import os
+import shutil
+import subprocess
+import json
+import logging
+from typing import Optional
+from mcp.server.fastmcp import FastMCP
+import pandas as pd
+
+# Configure logging for production tracing
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("XyceMCPServer")
+
+# Initialize FastMCP Server
+mcp = FastMCP(
+    "Xyce-Circuit-Simulator",
+    instructions="Provides tools to run massively parallel circuit simulations, parse outputs, and translate netlists via Xyce.",
+)
+
+# Hardwire the installation prefixes populated dynamically at compile time
+DEFAULT_XYCE_PATH = "@CMAKE_INSTALL_PREFIX@/bin/xyce"
+DEFAULT_XDM_PATH = "@CMAKE_INSTALL_PREFIX@/bin/xdm"
+
+
+def _get_binary_path(binary_name: str, env_var: str) -> str:
+    """Checks env overrides first, then falls back directly to the built system binaries."""
+    env_path = os.getenv(env_var)
+    if env_path and os.path.exists(env_path):
+        return env_path
+
+    default_path = DEFAULT_XDM_PATH if binary_name == "xdm" else DEFAULT_XYCE_PATH
+    if os.path.exists(default_path):
+        return default_path
+
+    return shutil.which(binary_name) or binary_name
+
+
+@mcp.tool()
+def run_simulation(
+    netlist_path: str, use_mpi: bool = False, num_processors: Optional[int] = None
+) -> str:
+    """
+    Executes a Xyce circuit simulation on a specified netlist file.
+
+    Args:
+        netlist_path: Absolute or relative path to the target .cir or .mcp circuit file.
+        use_mpi: If True, executes the binary in parallel via mpirun.
+        num_processors: Number of CPU cores to allocate. Defaults to half of system cores if unassigned.
+    """
+    xyce_bin = _get_binary_path("xyce", "XYCE_BINARY_PATH")
+    resolved_path = os.path.abspath(netlist_path)
+
+    if not os.path.exists(resolved_path):
+        return f"Error: Circuit netlist file not found at path: {resolved_path}"
+
+    cmd = []
+    if use_mpi:
+        mpirun_bin = shutil.which("mpirun")
+        if not mpirun_bin:
+            return "Error: Parallel execution requested via MPI, but 'mpirun' binary was not found in system PATH."
+
+        max_cores = os.cpu_count() or 1
+        if num_processors is None:
+            num_processors = max(1, max_cores // 2)
+        elif num_processors > max_cores:
+            return f"Error: Requested {num_processors} processors, but host machine only exposes {max_cores} CPU cores."
+
+        cmd.extend([mpirun_bin, "-np", str(num_processors)])
+
+    cmd.append(xyce_bin)
+    cmd.append(resolved_path)
+
+    logger.info(f"Executing command: {' '.join(cmd)}")
+
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=os.path.dirname(resolved_path),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return (
+            f"Simulation Successful!\n\n=== Xyce Standard Output ===\n{result.stdout}"
+        )
+    except subprocess.CalledProcessError as e:
+        return (
+            f"Simulation Failed with Exit Code {e.returncode}\n\n"
+            f"=== Xyce Standard Output ===\n{e.stdout}\n\n"
+            f"=== Xyce Error Output ===\n{e.stderr}"
+        )
+
+
+@mcp.tool()
+def translate_netlist(
+    input_path: str, output_path: str, format_type: str = "HSPICE"
+) -> str:
+    """
+    Translates non-native netlists (HSPICE, PSpice, Spectre) to Xyce format using the XDM Translator.
+
+    Args:
+        input_path: Path to the third-party netlist source file.
+        output_path: Destination path for the newly generated Xyce-compatible netlist file.
+        format_type: Input netlist syntax style format. Supported options: 'HSPICE', 'PSPICE', 'SPECTRE'.
+    """
+    xdm_bin = _get_binary_path("xdm", "XDM_BINARY_PATH")
+    resolved_input = os.path.abspath(input_path)
+
+    if not os.path.exists(resolved_input):
+        return f"Error: Input source file not found at path: {resolved_input}"
+
+    cmd = [
+        xdm_bin,
+        "-t",
+        format_type.upper(),
+        "-i",
+        resolved_input,
+        "-o",
+        os.path.abspath(output_path),
+    ]
+
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        return f"Translation Complete! File written to: {output_path}\n\n=== XDM Log ===\n{result.stdout}"
+    except subprocess.CalledProcessError as e:
+        return f"XDM Translation Failed!\n\n=== XDM Error Output ===\n{e.stderr}"
+
+
+@mcp.tool()
+def extract_waveform_data(prn_path: str, max_rows: int = 15) -> str:
+    """
+    Parses a standard tabular Xyce simulation results print file (.prn) into a structured JSON summary.
+
+    Args:
+        prn_path: Path to the generated tabular simulation output results file.
+        max_rows: Number of preview bounding sample rows to retrieve from the head and tail of the file.
+    """
+    resolved_prn = os.path.abspath(prn_path)
+    if not os.path.exists(resolved_prn):
+        return f"Error: Results trace file not found at path: {resolved_prn}"
+
+    try:
+        df = pd.read_csv(resolved_prn, sep=r"\s+", comment="#")
+
+        summary = {
+            "status": "Success",
+            "signals_captured": list(df.columns),
+            "total_computed_steps": len(df),
+            "initial_transient_steps": df.head(max_rows).to_dict(orient="records"),
+            "final_transient_steps": df.tail(max_rows).to_dict(orient="records"),
+        }
+        return json.dumps(summary, indent=2)
+    except Exception as e:
+        return f"Error parsing target output matrix: {str(e)}"
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
