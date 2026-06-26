@@ -52,8 +52,8 @@ int main(int argc, char* argv[])
   
   // create arrays to hold some data for testing
   //int numPts = 128;
-  int numPts = 11;
-  int lengthTransformedSignal = numPts + 2;
+  long long numPts = 11;
+  long long lengthTransformedSignal = numPts + 2;
   if( numPts % 2 )
   {
     // numPts was odd so the actual number of elements in the transformed signal is numPts+1
@@ -77,8 +77,8 @@ int main(int argc, char* argv[])
   // the interface since Xyce::Linear::Vector derives from MultiVector, one
   // can use this same interface for Xyce::Linear::Vector objects
   Teuchos::RCP<Xyce::Parallel::Communicator> pdsComm = Teuchos::rcp( Xyce::Parallel::createPDSComm( argc, argv ) );
-  std::vector<int> realLbMap(numPts, 0);
-  std::vector<int> complexLbMap(lengthTransformedSignal, 0);
+  std::vector<long long> realLbMap(numPts, 0);
+  std::vector<long long> complexLbMap(lengthTransformedSignal, 0);
   Teuchos::RCP<Xyce::Parallel::ParMap> parMapForReal = 
     Teuchos::rcp( Xyce::Parallel::createPDSParMap( numPts, numPts, realLbMap, 0, *pdsComm.get() ) );
   Teuchos::RCP<Xyce::Parallel::ParMap> parMapForComplex = 
