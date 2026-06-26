@@ -11,47 +11,34 @@ if ( Xyce_AMESOS2 )
 endif()
 
 
-set ( KSPARSE_SRC N_LAS_KSparseSolver.C
-                  ksparse/Epetra_CrsKundertSparse.C
-                  ksparse/alloc.c
-#                  ksparse/driver.c  #this has main {} in it. Not suitable for inclusion into Xyce's shared library.
-                  ksparse/spalloc.c
-                  ksparse/spbuild.c
-                  ksparse/spfactor.c
-                  ksparse/spoutput.c
-                  ksparse/spsolve.c
-                  ksparse/sputils.c )
-set ( KSPARSE_INC ksparse/ )
-
 
 # class source list
 target_sources(XyceLib PRIVATE
       ${SHYLU_SRC}
       ${AMESOS2_SRC}
-      ${KSPARSE_SRC}
       N_LAS_BelosSolver.C
       N_LAS_SimpleSolver.C
       N_LAS_IRSolver.C
       N_LAS_AmesosSolver.C
       N_LAS_AztecOOSolver.C
       N_LAS_BlockSystemHelpers.C
-      N_LAS_EpetraBlockMatrix.C
-      N_LAS_EpetraBlockMultiVector.C
-      N_LAS_EpetraBlockVector.C
-      N_LAS_EpetraGraph.C
-      N_LAS_EpetraHelpers.C
-      N_LAS_EpetraImporter.C
-      N_LAS_EpetraMatrix.C
-      N_LAS_EpetraMultiVector.C
-      N_LAS_EpetraProblem.C
-      N_LAS_EpetraVector.C
-      N_LAS_MatrixFreeEpetraOperator.C
+      N_LAS_TpetraBlockMatrix.C
+      N_LAS_TpetraBlockMultiVector.C
+      N_LAS_TpetraBlockVector.C
+      N_LAS_TpetraGraph.C
+      N_LAS_TpetraHelpers.C
+      N_LAS_TpetraImporter.C
+      N_LAS_TpetraMatrix.C
+      N_LAS_TpetraMultiVector.C
+      N_LAS_TpetraProblem.C
+      N_LAS_TpetraVector.C
+      N_LAS_MatrixFreeTpetraOperator.C
       N_LAS_Builder.C
       N_LAS_HBDirectSolver.C
       N_LAS_ESDirectSolver.C
       N_LAS_PCEDirectSolver.C
       N_LAS_HBBlockJacobiPrecond.C
-      N_LAS_HBBlockJacobiEpetraOperator.C
+      N_LAS_HBBlockJacobiTpetraOperator.C
       N_LAS_ESBuilder.C
       N_LAS_PCEBuilder.C
       N_LAS_HBBuilder.C
@@ -68,13 +55,12 @@ target_sources(XyceLib PRIVATE
       N_LAS_TranSolverFactory.C
       N_LAS_System.C
       N_LAS_SystemHelpers.C
-      N_LAS_TransformTool.C
       N_LAS_TrilinosPrecondFactory.C )
 
 # add header files to project
 target_include_directories(XyceLib PUBLIC
       $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${KSPARSE_INC}> )
+      )
 
 
 # -- build requested libraries -----------------------------------------------

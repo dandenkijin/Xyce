@@ -59,8 +59,9 @@ using Teuchos::rcp;
 // ----------   Other Includes   ----------
 
 #ifdef Xyce_PARALLEL_MPI
-#include <Epetra_MpiComm.h>
-#include <Epetra_MpiDistributor.h>
+#include <Tpetra_Distributor.hpp>
+#include <N_PDS_TpetraMPIComm.h>
+#include <Kokkos_Core.hpp>
 #endif
 
 
@@ -213,8 +214,9 @@ operator()( std::vector<int> const & pList,
 #ifdef Xyce_PARALLEL_MPI
   if( !comm_.isSerial() )
   {
-    Epetra_MpiComm petraComm( comm_.comm() );
-    Epetra_MpiDistributor distributor( petraComm );
+    const Xyce::Parallel::TpetraMPIComm& mpiComm = dynamic_cast<const Xyce::Parallel::TpetraMPIComm&>(comm_);
+    const Teuchos::Comm<int>& teuchosComm = mpiComm.teuchosComm();
+    Tpetra::Distributor distributor( Teuchos::rcpFromRef(teuchosComm) );
 
     int exportCnt = pList.size();
 
@@ -224,8 +226,7 @@ operator()( std::vector<int> const & pList,
     for( ; citKL != cendKL; ++citKL )
       max_size = std::max( max_size, PackTraits<KT>::size( *citKL ) );
 
-    int importCnt;
-    distributor.CreateFromSends( exportCnt, pList.data(), true, importCnt ); 
+    size_t importCnt = distributor.createFromSends( Teuchos::ArrayView<const int>(pList.data(), exportCnt) );
 
     double d_max_size = static_cast<double>(max_size);
     double d_max_all;
@@ -234,7 +235,7 @@ operator()( std::vector<int> const & pList,
 
     exports_.resize( max_all * exportCnt );
 
-    if( importSize_ < (max_all*importCnt) )
+    if( importSize_ < (size_t)(max_all*importCnt) )
     {
       if( importSize_ ) delete [] imports_;
       importSize_ = (max_all*importCnt);
@@ -249,13 +250,15 @@ operator()( std::vector<int> const & pList,
       PackTraits<KT>::pack( *citKL, exports_.data(), (max_all*exportCnt ), pos, comm_ );
     }
 
-    distributor.Do( exports_.data(), max_all, importSize_, imports_ );
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> exportsView(exports_.data(), exports_.size());
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> importsView(imports_, importSize_);
+    distributor.doPostsAndWaits( exportsView, max_all, importsView );
 
     oKeys.resize( importCnt );
-    for( int i = 0; i < importCnt; ++i )
+    for( size_t i = 0; i < importCnt; ++i )
     {
       pos = max_all * i;
-      PackTraits<KT>::unpack( oKeys[i], &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<KT>::unpack( oKeys[i], imports_, importSize_, pos, comm_ );
     }
   }
   else
@@ -287,8 +290,9 @@ operator()( std::vector<int> const & pList,
 #ifdef Xyce_PARALLEL_MPI
   if( !comm_.isSerial() )
   {
-    Epetra_MpiComm petraComm( comm_.comm() );
-    Epetra_MpiDistributor distributor( petraComm );
+    const Xyce::Parallel::TpetraMPIComm& mpiComm = dynamic_cast<const Xyce::Parallel::TpetraMPIComm&>(comm_);
+    const Teuchos::Comm<int>& teuchosComm = mpiComm.teuchosComm();
+    Tpetra::Distributor distributor( Teuchos::rcpFromRef(teuchosComm) );
 
     int exportCnt = pList.size();
 
@@ -299,8 +303,7 @@ operator()( std::vector<int> const & pList,
       max_size = std::max( max_size, PackTraits<KT>::size( citDM->first )
                  + PackTraits<DT>::size( *(citDM->second) ) );
 
-    int importCnt;
-    distributor.CreateFromSends( exportCnt, pList.data(), true, importCnt ); 
+    size_t importCnt = distributor.createFromSends( Teuchos::ArrayView<const int>(pList.data(), exportCnt) );
 
     double d_max_size = static_cast<double>(max_size);
     double d_max_all;
@@ -309,7 +312,7 @@ operator()( std::vector<int> const & pList,
 
     exports_.resize( max_all * exportCnt );
 
-    if( importSize_ < (max_all*importCnt) )
+    if( importSize_ < (size_t)(max_all*importCnt) )
     {
       if( importSize_ ) delete [] imports_;
       importSize_ = (max_all*importCnt);
@@ -321,20 +324,22 @@ operator()( std::vector<int> const & pList,
     for( int i = 0; citDM != cendDM; ++citDM, ++i )
     {
       pos = max_all * i;
-      PackTraits<KT>::pack( citDM->first, &(exports_[0]), (max_all*exportCnt ), pos, comm_ );
-      PackTraits<DT>::pack( *(citDM->second), &(exports_[0]), (max_all*exportCnt ), pos, comm_ );
+      PackTraits<KT>::pack( citDM->first, exports_.data(), (max_all*exportCnt ), pos, comm_ );
+      PackTraits<DT>::pack( *(citDM->second), exports_.data(), (max_all*exportCnt ), pos, comm_ );
     }
 
-    distributor.Do( exports_.data(), max_all, importSize_, imports_ );
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> exportsView(exports_.data(), exports_.size());
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> importsView(imports_, importSize_);
+    distributor.doPostsAndWaits( exportsView, max_all, importsView );
 
     oData.clear();
     KT key;
-    for( int i = 0; i < importCnt; ++i )
+    for( size_t i = 0; i < importCnt; ++i )
     {
       pos = max_all * i;
-      PackTraits<KT>::unpack( key, &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<KT>::unpack( key, imports_, importSize_, pos, comm_ );
       RCP<DT> data(new DT);
-      PackTraits<DT>::unpack( *data, &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<DT>::unpack( *data, imports_, importSize_, pos, comm_ );
       oData.insert( DataPair( key, data ) );
     }
   }
@@ -374,13 +379,14 @@ rvs( std::vector<int> const & pList,
 #ifdef Xyce_PARALLEL_MPI
   if( !comm_.isSerial() )
   {
-    Epetra_MpiComm petraComm( comm_.comm() );
-    Epetra_MpiDistributor distributor( petraComm );
+    const Xyce::Parallel::TpetraMPIComm& mpiComm = dynamic_cast<const Xyce::Parallel::TpetraMPIComm&>(comm_);
+    const Teuchos::Comm<int>& teuchosComm = mpiComm.teuchosComm();
+    Tpetra::Distributor distributor( Teuchos::rcpFromRef(teuchosComm) );
 
     int importCnt = pList.size();
-    int exportCnt;
 
-    distributor.CreateFromSends( importCnt, pList.data(), true, exportCnt );
+    // Create forward distributor to send back to the same processes
+    size_t exportCnt = distributor.createFromSends( Teuchos::ArrayView<const int>(pList.data(), importCnt) );
 
     if( exportCnt != (int)keys.size() )
       Xyce::Report::DevelFatal().in("Xyce::Parallel::Migrate::rvs")
@@ -417,16 +423,18 @@ rvs( std::vector<int> const & pList,
       PackTraits<DT>::pack( *(iData[*citKL]), exports_.data(), (max_all*exportCnt ), pos, comm_ );
     }
 
-    distributor.DoReverse( exports_.data(), max_all, importSize_, imports_ );
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> exportsView(exports_.data(), exports_.size());
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> importsView(imports_, importSize_);
+    distributor.doReversePostsAndWaits( exportsView, max_all, importsView );
 
     oData.clear();
     KT key;
-    for( int i = 0; i < importCnt; ++i )
+    for( int i = 0; i < (int)importCnt; ++i )
     {
       pos = max_all * i;
-      PackTraits<KT>::unpack( key, &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<KT>::unpack( key, imports_, importSize_, pos, comm_ );
       RCP<DT> data(new DT);
-      PackTraits<DT>::unpack( *data, &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<DT>::unpack( *data, imports_, importSize_, pos, comm_ );
       oData[key] = data;
     }
   }
@@ -458,8 +466,9 @@ operator()( std::vector<int> const & pList,
 #ifdef Xyce_PARALLEL_MPI
   if( !comm_.isSerial() )
   {
-    Epetra_MpiComm petraComm( comm_.comm() );
-    Epetra_MpiDistributor distributor( petraComm );
+    const Xyce::Parallel::TpetraMPIComm& mpiComm = dynamic_cast<const Xyce::Parallel::TpetraMPIComm&>(comm_);
+    const Teuchos::Comm<int>& teuchosComm = mpiComm.teuchosComm();
+    Tpetra::Distributor distributor( Teuchos::rcpFromRef(teuchosComm) );
 
     int exportCnt = pList.size();
 
@@ -469,8 +478,7 @@ operator()( std::vector<int> const & pList,
     for( ; citDC != cendDC; ++citDC )
       max_size = std::max( max_size, PackTraits<DT>::size( **citDC ) );
 
-    int importCnt;
-    distributor.CreateFromSends( exportCnt, &(pList[0]), true, importCnt ); 
+    size_t importCnt = distributor.createFromSends( Teuchos::ArrayView<const int>(pList.data(), exportCnt) );
 
     double d_max_size = static_cast<double>(max_size);
     double d_max_all;
@@ -479,30 +487,31 @@ operator()( std::vector<int> const & pList,
 
     exports_.resize( max_all * exportCnt );
 
-    if( importSize_ < (max_all*importCnt) )
+    if( importSize_ < (size_t)(max_all*importCnt) )
     {
       if( importSize_ ) delete [] imports_;
       importSize_ = (max_all*importCnt);
       imports_ = new char[importSize_];
     }
 
-
     int pos = 0;
     citDC = iData.begin();
     for( int i = 0; citDC != cendDC; ++citDC, ++i )
     {
       pos = max_all * i;
-      PackTraits<DT>::pack( **citDC, &(exports_[0]), (max_all*exportCnt ), pos, comm_ );
+      PackTraits<DT>::pack( **citDC, exports_.data(), (max_all*exportCnt ), pos, comm_ );
     }
 
-    distributor.Do( &(exports_[0]), max_all, importSize_, imports_ );
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> exportsView(exports_.data(), exports_.size());
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> importsView(imports_, importSize_);
+    distributor.doPostsAndWaits( exportsView, max_all, importsView );
 
     oData.clear();
-    for( int i = 0; i < importCnt; ++i )
+    for( size_t i = 0; i < importCnt; ++i )
     {
       pos = max_all * i;
       RCP<DT> data(rcp(new DT));
-      PackTraits<DT>::unpack( *data, &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<DT>::unpack( *data, imports_, importSize_, pos, comm_ );
       oData.push_back( data );
     }
   }
@@ -535,13 +544,14 @@ rvs( std::vector<int> const & pList,
 #ifdef Xyce_PARALLEL_MPI
   if( !comm_.isSerial() )
   {
-    Epetra_MpiComm petraComm( comm_.comm() );
-    Epetra_MpiDistributor distributor( petraComm );
+    const Xyce::Parallel::TpetraMPIComm& mpiComm = dynamic_cast<const Xyce::Parallel::TpetraMPIComm&>(comm_);
+    const Teuchos::Comm<int>& teuchosComm = mpiComm.teuchosComm();
+    Tpetra::Distributor distributor( Teuchos::rcpFromRef(teuchosComm) );
 
     int importCnt = pList.size();
-    int exportCnt;
 
-    distributor.CreateFromSends( importCnt, &(pList[0]), true, exportCnt );
+    // Create forward distributor to send back to the same processes
+    size_t exportCnt = distributor.createFromSends( Teuchos::ArrayView<const int>(pList.data(), importCnt) );
 
     int max_size = 0;
     DataContainerCIter citDC  = iData.begin();
@@ -572,14 +582,16 @@ rvs( std::vector<int> const & pList,
       PackTraits<DT>::pack( **citDC, &(exports_[0]), (max_all*exportCnt ), pos, comm_ );
     }
 
-    distributor.DoReverse( &(exports_[0]), max_all, importSize_, imports_ );
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> exportsView(exports_.data(), exports_.size());
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> importsView(imports_, importSize_);
+    distributor.doReversePostsAndWaits( exportsView, max_all, importsView );
 
     oData.clear();
-    for( int i = 0; i < importCnt; ++i )
+    for( int i = 0; i < (int)importCnt; ++i )
     {
       pos = max_all * i;
       RCP<DT> data( rcp(new DT) );
-      PackTraits<DT>::unpack( *data, &(imports_[0]), (max_all*importCnt), pos, comm_ );
+      PackTraits<DT>::unpack( *data, imports_, importSize_, pos, comm_ );
       oData.push_back( data );
     }
   }

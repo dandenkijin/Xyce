@@ -52,9 +52,6 @@
 #include <N_ERH_ErrorMgr.h>
 
 #include <N_LAS_SimpleSolver.h>
-#include <N_LAS_AmesosSolver.h>
-#include <N_LAS_AztecOOSolver.h>
-#include <N_LAS_KSparseSolver.h>
 #include <N_LAS_BelosSolver.h>
 #ifdef Xyce_SHYLU
 #include <N_LAS_ShyLUSolver.h>
@@ -114,10 +111,10 @@ PCESolverFactory::create(
   std::string type = "AZTECOO";
   if (!problem.matrixFree() && lsDim < Xyce::Linear::iterativeMin)
   {
-    type = "KLU";
+    type = "KLU2";
   }
 #else
-  std::string type = "KLU";
+  std::string type = "KLU2";
   if (problem.matrixFree())
   {
     type = "AZTECOO";
@@ -137,25 +134,22 @@ PCESolverFactory::create(
   // If the linear problem is matrix free, make sure an iterative method is being used.
   if (problem.matrixFree())
   {
-    if ((type != "AZTECOO") && (type != "BELOS"))
+    if ((type != "AZTECOO") && (type != "BELOS") && (type != "KLU2"))
     {
-      std::string msg = "The linear solver option that was specified is not compatible with a matrix free analysis type, changing to AZTECOO";
+      std::string msg = "The linear solver option that was specified is not compatible with a matrix free analysis type, changing to BELOS";
       Report::UserWarning0() << msg;
-      type = "AZTECOO";
+      type = "BELOS";
     }
   }
 
   if( type == "AZTECOO" )
   {
-    return new AztecOOSolver( problem, options);
+    Report::UserWarning0() << "AztecOO is not available in Trilinos 17.x, using Belos instead.";
+    return new BelosSolver( problem, options);
   }
   else if( type == "BELOS" )
   {
     return new BelosSolver( problem, options);
-  }
-  else if( type == "KSPARSE" )
-  {
-    return new KSparseSolver( problem, options);
   }
 #ifdef Xyce_SHYLU
   else if( type == "SHYLU" )
@@ -185,7 +179,7 @@ PCESolverFactory::create(
 #endif
   else
   {
-    return new AmesosSolver( type, problem, options);
+    return new Amesos2Solver( "KLU2", problem, options);
   }
 
   return 0;

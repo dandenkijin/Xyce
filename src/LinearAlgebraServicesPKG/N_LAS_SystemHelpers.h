@@ -71,7 +71,7 @@ Matrix* createMatrix( const Graph* overlapGraph,
 Graph* createGraph( const Parallel::ParMap & solution_overlap,
                     const Parallel::ParMap & solution_overlap_ground,
                     const std::vector<int>& numIndicesPerRow,
-                    const std::vector<std::vector<int> >& rcData);
+                    const std::vector<std::vector<long long> >& rcData);
 
 Problem* createProblem( Matrix* A, MultiVector* x, MultiVector* b );
 

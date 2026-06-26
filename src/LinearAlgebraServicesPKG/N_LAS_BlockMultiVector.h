@@ -64,8 +64,8 @@ class BlockMultiVector : public MultiVector
   virtual ~BlockMultiVector() {};
 
   // Assignment operator
-  virtual BlockMultiVector& operator=(const BlockMultiVector& right) = 0;
-  virtual BlockMultiVector& operator=(const MultiVector& right) = 0;
+  virtual BlockMultiVector& operator=(const BlockMultiVector& right) { return *this; }
+  virtual BlockMultiVector& operator=(const MultiVector& right) { return *this; }
 
   // Block accessors
   virtual MultiVector & block( int Loc ) const = 0;

@@ -42,6 +42,7 @@
 #define Xyce_N_PDS_Comm_h
 
 #include <N_PDS_ParallelMachine.h>
+#include <Teuchos_Comm.hpp>
 
 namespace Xyce {
 namespace Parallel {
@@ -91,6 +92,10 @@ public:
   virtual bool maxAll(const int * vals, int * maxs, const int & count) const = 0;
   virtual bool minAll(const int * vals, int * mins, const int & count) const = 0;
 
+  virtual bool sumAll(const long long * vals, long long * sums, const int & count) const = 0;
+  virtual bool maxAll(const long long * vals, long long * maxs, const int & count) const = 0;
+  virtual bool minAll(const long long * vals, long long * mins, const int & count) const = 0;
+
   // Wrapper for MPI broadcasts
   virtual bool bcast(int * val, const int & count, const int & root) const = 0;
   virtual bool bcast(char * val, const int & count, const int & root) const = 0;
@@ -101,12 +106,14 @@ public:
   virtual bool send(const char * val, const int & count, const int & dest) const = 0;
   virtual bool send(const double * val, const int & count, const int & dest) const = 0;
   virtual bool send(const long * val, const int & count, const int & dest) const = 0;
+  virtual bool send(const long long * val, const int & count, const int & dest) const = 0;
 
   // Wrappers for MPI Recvs
   virtual bool recv(int * val, const int & count, const int & src) const = 0;
   virtual bool recv(char * val, const int & count, const int & src) const = 0;
   virtual bool recv(double * val, const int & count, const int & src) const = 0;
   virtual bool recv(long * val, const int & count, const int & src) const = 0;
+  virtual bool recv(long long * val, const int & count, const int & src) const = 0;
 
   // Wrappers for MPI RSends
   virtual bool rSend(const int * val, const int & count, const int & dest) const = 0;
@@ -130,6 +137,8 @@ public:
                     const int size, int & pos) const = 0;
   virtual bool pack(const long * val, const int count, char * buf,
                     const int size, int & pos) const = 0;
+  virtual bool pack(const long long * val, const int count, char * buf,
+                    const int size, int & pos) const = 0;
 
   virtual bool unpack(const char * buf, const int size, int & pos, int * val,
                       const int count) const = 0;
@@ -138,6 +147,8 @@ public:
   virtual bool unpack(const char * buf, const int size, int & pos,
                       double * val, const int count) const = 0;
   virtual bool unpack(const char * buf, const int size, int & pos, long * val,
+                      const int count) const = 0;
+  virtual bool unpack(const char * buf, const int size, int & pos, long long * val,
                       const int count) const = 0; 
  
   // Communicator Barrier function.
@@ -146,6 +157,9 @@ public:
   virtual void barrier() const = 0;
 
   virtual Parallel::Machine comm() const = 0;
+
+  // Get the underlying Teuchos communicator
+  virtual const Teuchos::Comm<int>& teuchosComm() const = 0;
 };
 
 } // namespace Parallel

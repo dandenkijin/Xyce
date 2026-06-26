@@ -45,8 +45,7 @@
 #include <N_PDS_fwd.h>
 #include <N_LAS_fwd.h>
 
-class Epetra_Distributor;
-class Epetra_Comm;
+namespace Tpetra { class Distributor; }
 
 namespace Xyce {
 namespace Parallel {
@@ -84,8 +83,8 @@ private:
   bool operator != (const GlobalAccessor & right) const;
 
 public:
-  void registerExternGIDVector(const std::vector< std::pair< int,
-                               int > > & extGIDVector);
+  void registerExternGIDVector(const std::vector< std::pair< long long,
+                               long long > > & extGIDVector);
 
   // Uses data from TopoLSUtil::ExternSVarList to generate migration plan using
   // Zoltan utilities.
@@ -96,11 +95,11 @@ public:
   void migrateMultiVector(Xyce::Linear::MultiVector * mVector);
 
   // Migrator for integer array (currently to be used for global index reset).
-  void migrateIntArray(std::map< int, int > & sendMap, std::map< int,
+  void migrateIntArray(std::map< long long, int > & sendMap, std::map< long long,
                        int > & recvMap);
 
   // Migrator for integer array (currently to be used for global index reset).
-  void migrateIntVecs(std::map< int, std::vector< int > > & sendMap, std::map< int,
+  void migrateIntVecs(std::map< long long, std::vector< int > > & sendMap, std::map< long long,
                       std::vector< int > > & recvMap);
 
 private:
@@ -110,13 +109,13 @@ private:
 
   // Vector listing extern GIDs and their respective procs needed for nonlocal
   // dependencies.
-  std::vector< std::pair< int, int > > externGIDVector_;
+  std::vector< std::pair< long long, long long > > externGIDVector_;
 
   // Number of objects to be received.
   int numReceiveObjs_;
 
   // Vector listing receive GIDs.
-  std::vector< std::pair< int, int > > receiveGIDVector_;
+  std::vector< std::pair< long long, long long > > receiveGIDVector_;
 
   int * arrayReceiveGIDs_;
   int * arrayReceiveProcs_;
@@ -129,7 +128,7 @@ private:
   int numSendObjs_;
 
   // Vector listing sending GIDs.
-  std::vector< std::pair< int, int > > sendGIDVector_;
+  std::vector< std::pair< long long, long long > > sendGIDVector_;
 
   int * arraySendGIDs_;
   int * arraySendProcs_;
@@ -138,8 +137,7 @@ private:
   char * sendBuf_;
   int sendBufSize_;
 
-  Epetra_Distributor * distributor_;
-  const Epetra_Comm * petraComm_;
+  Tpetra::Distributor * distributor_;
 };
 
 //-----------------------------------------------------------------------------
@@ -151,7 +149,7 @@ private:
 // Creation Date : 06/07/00
 //-----------------------------------------------------------------------------
 inline void GlobalAccessor::registerExternGIDVector(
-  const std::vector< std::pair< int, int > > & extGIDVector)
+  const std::vector< std::pair< long long, long long > > & extGIDVector)
 {
 
   // First, clear the vector...

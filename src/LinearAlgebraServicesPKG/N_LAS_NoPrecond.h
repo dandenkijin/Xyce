@@ -52,7 +52,7 @@
 
 // ----------  Fwd Declares     ----------
 
-class Epetra_Operator;
+
 
 namespace Xyce {
 namespace Linear {
@@ -93,8 +93,8 @@ public:
   // Apply the preconditioner; y = M*x.
   virtual int apply( MultiVector & x, MultiVector & y ) { return 0; }
 
-  // Return the preconditioner as an Epetra_Operator object.
-  virtual Teuchos::RCP<Epetra_Operator> epetraObj() { return Teuchos::null; }
+  // Return the preconditioner as a Tpetra::Operator object.
+  virtual Teuchos::RCP<TpetraOperator> tpetraObj() { return Teuchos::null; }
 
 private:
 

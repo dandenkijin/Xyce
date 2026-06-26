@@ -45,14 +45,19 @@
 #include <N_LOA_fwd.h>
 
 #include <N_LAS_Solver.h>
-#include <N_LAS_TransformTool.h>
+// TransformTool eliminated for Trilinos 17.x migration
 #include <N_LAS_BlockMatrixEntry.h>
+#include <N_LAS_TpetraImporter.h>
 
 #include <N_TIA_DataStore.h>
 
 #include <Teuchos_SerialDenseMatrix.hpp>
 #include <Teuchos_SerialDenseSolver.hpp>
 #include <Teuchos_RCP.hpp>
+
+// Tpetra type traits for Xyce
+using TpetraMap = Tpetra::Map<Xyce::Linear::LO, Xyce::Linear::GO, Xyce::Linear::Node>;
+using TpetraImport = Tpetra::Import<Xyce::Linear::LO, Xyce::Linear::GO, Xyce::Linear::Node>;
 
 #ifdef Xyce_AMESOS2_BASKER
 #include "Amesos2_Basker_TypeMap.hpp"
@@ -182,9 +187,9 @@ private:
 #endif
 
   // Serialized objects for parallel loading.
-  Teuchos::RCP<Epetra_Map> serialMap_;
-  Teuchos::RCP<Epetra_Import> serialImporter_;
-  Teuchos::RCP<Epetra_Vector> serialX_, serialB_;
+  Teuchos::RCP<TpetraMap> serialMap_;
+  Teuchos::RCP<TpetraImport> serialImporter_;
+  Teuchos::RCP<MultiVector> serialX_, serialB_;
 
   //Options
   Util::OptionBlock * options_;

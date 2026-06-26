@@ -22,9 +22,11 @@
 
 //-----------------------------------------------------------------------------
 //
-// Purpose        : Amesos Direct Linear Solver Interface
+// Purpose        : Amesos Direct Linear Solver Interface (STUB)
 //
-// Special Notes  :
+// Special Notes  : Amesos (v1) was removed in Trilinos 17.x. This class is
+//                  retained as a stub that reports an error and returns -1.
+//                  Use Amesos2 (N_LAS_Amesos2Solver) instead.
 //
 // Creator        : Robert Hoekstra, SNL, Parallel Computational Sciences
 //
@@ -44,21 +46,16 @@
 #include <N_UTL_fwd.h>
 
 #include <N_LAS_Solver.h>
-#include <N_LAS_TransformTool.h>
 #include <Teuchos_RCP.hpp>
-
-class Amesos_BaseSolver;
-class Epetra_LinearProblem;
-class Epetra_CrsMatrix;
-class Epetra_Export;
 
 namespace Xyce {
 namespace Linear {
 
 //-----------------------------------------------------------------------------
 // Class         : AmesosSolver
-// Purpose       :
-// Special Notes :
+// Purpose       : Stub for removed Amesos (v1) solver.
+//                 Reports error and returns -1 for all solves.
+// Special Notes : Amesos was removed in Trilinos 17.x.
 // Creator       : Robert Hoekstra, SNL, Parallel Compuational Sciences
 // Creation Date : 05/20/04
 //-----------------------------------------------------------------------------
@@ -85,10 +82,7 @@ public:
   // Get info such as Num Iterations, Residual, etc.
   bool getInfo( Util::Param & info );
 
-  // Solve function: x = A^(-1) b.
-  // input parameter 'ReuseFactors': If 'true', do not factor A, rather reuse
-  // factors from previous solve.  Useful for inexact nonlinear techniques and
-  // multiple RHS solves.
+  // Solve function: always returns -1 (solver unavailable)
   int doSolve( bool reuse_factors, bool transpose = false );
 
 private:
@@ -96,23 +90,13 @@ private:
   //Solver Type
   const std::string type_;
 
-  //Primary problem access
-  Epetra_LinearProblem * problem_;
-
-  //Wrapped solver object
-  Amesos_BaseSolver * solver_;
-
-  //Repivot every time or use static pivoting
+  // Repivot flag (unused, retained for interface compatibility)
   bool repivot_;
-  
+
   //Output linear system every outputLS_ calls
   int outputLS_;
   int outputBaseLS_;
   int outputFailedLS_;
-
-  // Transform Support
-  Teuchos::RCP<Transform> transform_;
-  Epetra_LinearProblem * tProblem_;
 
   //Options
   Util::OptionBlock * options_;
@@ -126,4 +110,3 @@ private:
 } // namespace Xyce
 
 #endif // Xyce_N_LAS_AmesosSolver_h
-

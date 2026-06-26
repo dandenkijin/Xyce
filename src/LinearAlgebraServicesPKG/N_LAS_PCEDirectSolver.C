@@ -46,22 +46,16 @@
 #include <N_LAS_BlockMatrix.h>
 #include <N_LAS_BlockVector.h>
 #include <N_LAS_FilteredMatrix.h>
-#include <N_LAS_EpetraVector.h>
-#include <N_LAS_EpetraHelpers.h>
-#include <N_LAS_TransformTool.h>
+#include <N_LAS_TpetraHelpers.h>
+#include <N_LAS_TpetraImporter.h>
+#include <N_LAS_TpetraVector.h>
+// TransformTool eliminated for Trilinos 17.x migration
 #include <N_UTL_FeatureTest.h>
 #include <N_UTL_OptionBlock.h>
 #include <N_UTL_Timer.h>
 #include <N_UTL_AssemblyTypes.h>
 #include <N_PDS_Comm.h>
-#include <N_PDS_EpetraParMap.h>
-
-#include <Epetra_MultiVector.h>
-#include <Epetra_Vector.h>
-#include <Epetra_CrsMatrix.h>
-#include <Epetra_Import.h>
-#include <Epetra_Util.h>
-#include <Epetra_Comm.h>
+#include <N_PDS_TpetraParMap.h>
 
 #include <Teuchos_Utils.hpp>
 #include <Teuchos_BLAS.hpp>
@@ -548,13 +542,13 @@ void PCEDirectSolver::createBlockStructures()
   // ERK. Not ready for this yet.
   if (numProcs > 1)
   {
-    // ERK note, currently the builder that is passed into this class is an PCE builder.  Not sure if this is 
+    // ERK note, currently the builder that is passed into this class is an PCE builder.  Not sure if this is
     // correct builder for these function calls.  Check this.
-    Teuchos::RCP<Parallel::EpetraParMap> e_solnMap = Teuchos::rcp_dynamic_cast<Parallel::EpetraParMap>(pceBuilderPtr_->getSolutionMap());
-    serialMap_ = Teuchos::rcp( new Epetra_Map( Epetra_Util::Create_Root_Map( *(e_solnMap->petraMap()), 0 ) ) );
-    serialImporter_ = Teuchos::rcp( new Epetra_Import( *serialMap_, *(e_solnMap->petraMap()) ) );
-    serialX_ = Teuchos::rcp( new Epetra_Vector( *serialMap_ ) );
-    serialB_ = Teuchos::rcp( new Epetra_Vector( *serialMap_ ) );
+    Teuchos::RCP<const Parallel::TpetraParMap> t_solnMap = Teuchos::rcp_dynamic_cast<const Parallel::TpetraParMap>(pceBuilderPtr_->getSolutionMap());
+    serialMap_ = Teuchos::rcp_const_cast<TpetraMap>( t_solnMap->tpetraMap() );
+    serialImporter_ = Teuchos::rcp( new TpetraImport( serialMap_, t_solnMap->tpetraMap() ) );
+    serialX_ = Teuchos::rcp( builder_.createVector() );
+    serialB_ = Teuchos::rcp( builder_.createVector() );
   }
 }
 
@@ -734,8 +728,6 @@ void PCEDirectSolver::formPCEJacobian()
 #endif
 
   MultiVector* B = lasProblem_.getRHS();
-  EpetraVectorAccess* e_B = dynamic_cast<EpetraVectorAccess *>( B );
-
   int numVectors = B->numVectors();
   for (int j=0; j<numVectors; j++)
   {
@@ -743,8 +735,9 @@ void PCEDirectSolver::formPCEJacobian()
 
     if (numProcs > 1)
     {
-      serialB_->Import( *((e_B->epetraObj())( j )), *serialImporter_, Insert );
-      B_j = Teuchos::rcp( new EpetraVector( &*serialB_, *serialMap_, false ) );
+      dynamic_cast<TpetraVectorAccess*>(serialB_.get())->tpetraObj().doImport(
+        dynamic_cast<TpetraVectorAccess*>(B->getNonConstVectorView(j))->tpetraObj(), *serialImporter_, Tpetra::INSERT );
+      B_j = Teuchos::rcp( serialB_->getNonConstVectorView( j ) );
     }
     else
     {
@@ -855,8 +848,6 @@ int PCEDirectSolver::solve()
   MultiVector* X = lasProblem_.getLHS();
   MultiVector* B = lasProblem_.getRHS();
 
-  EpetraVectorAccess* e_X = dynamic_cast<EpetraVectorAccess *>( X );
-
   // Initialize solution vector X.
   X->putScalar( 0.0 );
 
@@ -870,7 +861,7 @@ int PCEDirectSolver::solve()
 
     if (numProcs > 1)
     {
-      X_j = Teuchos::rcp( new EpetraVector( &*serialX_, *serialMap_, false ) ); 
+      X_j = Teuchos::rcp( serialX_->getNonConstVectorView( j ) );
     }
     else
     {
@@ -942,7 +933,8 @@ int PCEDirectSolver::solve()
 
     if (numProcs > 1)
     {
-      (e_X->epetraObj())( j )->Export( *serialX_, *serialImporter_, Add );
+      dynamic_cast<TpetraVectorAccess*>(X->getNonConstVectorView(j))->tpetraObj().doImport(
+        dynamic_cast<TpetraVectorAccess*>(X_j.get())->tpetraObj(), *serialImporter_, Tpetra::INSERT );
     }
   }
 
@@ -1040,7 +1032,6 @@ void PCEDirectSolver::printPCEResidual( const std::string& fileName )
   // Determine number of time-domain variables.
   MultiVector* B = lasProblem_.getRHS();
   int numVectors = B->numVectors();
-  EpetraVectorAccess* e_B = dynamic_cast<EpetraVectorAccess *>( B );
 
   std::ofstream out;
   out.open( fileName.c_str() );
@@ -1063,8 +1054,9 @@ void PCEDirectSolver::printPCEResidual( const std::string& fileName )
 
     if (numProcs > 1)
     {
-      serialB_->Import( *((e_B->epetraObj())( j )), *serialImporter_, Insert );
-      B_j = Teuchos::rcp( new EpetraVector( &*serialB_, *serialMap_, false ) );
+      dynamic_cast<TpetraVectorAccess*>(serialB_.get())->tpetraObj().doImport(
+        dynamic_cast<TpetraVectorAccess*>(B->getNonConstVectorView(j))->tpetraObj(), *serialImporter_, Tpetra::INSERT );
+      B_j = Teuchos::rcp( serialB_->getNonConstVectorView( j ) );
     }
     else
     {
@@ -1127,7 +1119,7 @@ void PCEDirectSolver::printPCESolution( const std::string& fileName )
 
     if (numProcs > 1)
     {
-      X_j = Teuchos::rcp( new EpetraVector( &*serialX_, *serialMap_, false ) );
+      X_j = Teuchos::rcp( serialX_->getNonConstVectorView( j ) );
     }
     else
     {

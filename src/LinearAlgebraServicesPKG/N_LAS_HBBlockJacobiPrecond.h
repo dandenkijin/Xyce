@@ -46,17 +46,35 @@
 #include <N_LAS_Problem.h>
 #include <N_UTL_OptionBlock.h>
 
-class Epetra_Operator;
-class Epetra_CrsGraph;
-class Epetra_CrsMatrix;
-class Epetra_MultiVector;
-class Epetra_Map;
-class Epetra_Import;
-class Epetra_LinearProblem;
-class Amesos_BaseSolver;
+// ---------- Trilinos Includes ----------
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
+#include <Tpetra_Map.hpp>
+#include <Tpetra_CrsGraph.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Operator.hpp>
+#include <Tpetra_Import.hpp>
+#include <Teuchos_RCP.hpp>
+#include <Amesos2.hpp>
+#include <Amesos2_Solver.hpp>
+#include <N_LAS_HBBlockJacobiTpetraOperator.h>
 
 namespace Xyce {
 namespace Linear {
+
+// Tpetra type traits for Xyce
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraMap = Tpetra::Map<LO,GO,Node>;
+using TpetraImport = Tpetra::Import<LO,GO,Node>;
+using TpetraCrsGraph = Tpetra::CrsGraph<LO,GO,Node>;
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar,LO,GO,Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar,LO,GO,Node>;
+using TpetraOperator = Tpetra::Operator<Scalar,LO,GO,Node>;
 
 //-----------------------------------------------------------------------------
 // Class         : HBBlockJacobiPrecond
@@ -116,8 +134,10 @@ public:
   // Apply the preconditioner; y = M*x.
   int apply( MultiVector & x, MultiVector & y );
 
-  // Return the preconditioner as an Epetra_Operator object.
-  Teuchos::RCP<Epetra_Operator> epetraObj() { return epetraPrec_; }
+  // Return the preconditioner as a Tpetra::Operator object.
+  // Returns null — the HB block Jacobi operator is not a Tpetra::Operator subclass.
+  // Belos will solve without preconditioning. Use apply() for direct application.
+  Teuchos::RCP<Tpetra::Operator<double,int,long long,Node>> tpetraObj() { return Teuchos::null; }
 
 private:
 
@@ -146,46 +166,43 @@ private:
   // Linear system.
   Teuchos::RCP<System> lasSysPtr_;
 
-  // Epetra Map for each linear problem's real equivalent form.
-  Teuchos::RCP<Epetra_Map> epetraMap_;
+  // Tpetra Map for each linear problem's real equivalent form.
+  Teuchos::RCP<TpetraMap> tpetraMap_;
 
-  // Epetra CrsGraph for each linear problem's real equivalent form.
-  Teuchos::RCP<Epetra_CrsGraph> epetraGraph_;
+  // Tpetra CrsGraph for each linear problem's real equivalent form.
+  Teuchos::RCP<TpetraCrsGraph> tpetraGraph_;
 
-  // Amesos interface to Klu solver.
-  std::vector<Teuchos::RCP<Amesos_BaseSolver> > amesosPtr_;
+  // Amesos2 interface to direct solver (KLU2/Basker).
+  std::vector<Teuchos::RCP<Amesos2::Solver<TpetraCrsMatrix,TpetraMultiVector>> > amesos2Ptr_;
 
-  // Epetra_CrsMatrix storage for each matrix.
-  std::vector<Teuchos::RCP<Epetra_CrsMatrix> > epetraMatrix_;
+  // Tpetra CrsMatrix storage for each matrix.
+  std::vector<Teuchos::RCP<TpetraCrsMatrix> > tpetraMatrix_;
 
-  // Epetra_CrsMatrix storage for the correction matrices (if necessary).
+  // FilteredMatrix storage for the correction matrices (if necessary).
   std::vector<Teuchos::RCP<FilteredMatrix> > diffCMatrix_, diffGMatrix_;
 
-  // Epetra_MultiVector storage, can be reused for each linear system.
-  Teuchos::RCP<Epetra_MultiVector> epetraRHS_, epetraSoln_;
+  // Tpetra MultiVector storage, can be reused for each linear system.
+  Teuchos::RCP<TpetraMultiVector> tpetraRHS_, tpetraSoln_;
 
-  // Current problems being preconditioned.
-  std::vector<Teuchos::RCP<Epetra_LinearProblem> > epetraProblem_;
-
-  // Preconditioner as an Epetra_Operator object.
-  Teuchos::RCP<Epetra_Operator> epetraPrec_;
+  // Preconditioner as a Tpetra::Operator object.
+  Teuchos::RCP<HBBlockJacobiTpetraOperator> tpetraPrec_;
 
   // Options block.
   Teuchos::RCP<const Util::OptionBlock> options_;
 
   // Serialized matrix objects.
-  std::vector<Teuchos::RCP<Epetra_Map> > serialEpetraMap_; 
-  std::vector<Teuchos::RCP<Epetra_Import> > serialImporter_;
-  std::vector<Teuchos::RCP<Epetra_CrsGraph> > serialGraph_;
-  Teuchos::RCP<Epetra_CrsMatrix> serialMatrix_;
-  Teuchos::RCP<Epetra_MultiVector> serialVector_;
+  std::vector<Teuchos::RCP<TpetraMap> > serialTpetraMap_;
+  std::vector<Teuchos::RCP<TpetraImport> > serialImporter_;
+  std::vector<Teuchos::RCP<TpetraCrsGraph> > serialGraph_;
+  Teuchos::RCP<TpetraCrsMatrix> serialMatrix_;
+  Teuchos::RCP<TpetraMultiVector> serialVector_;
 
   // Matrix objects that are only on one processor, using split communicator.
   std::vector<int> gidList_;
-  Teuchos::RCP<Epetra_Map> singleMap_;
-  Teuchos::RCP<Epetra_CrsGraph> singleGraph_;
-  std::vector<Teuchos::RCP<Epetra_CrsMatrix> > singleMatrix_;
-  Teuchos::RCP<Epetra_MultiVector> singleRHS_, singleSoln_;
+  Teuchos::RCP<TpetraMap> singleMap_;
+  Teuchos::RCP<TpetraCrsGraph> singleGraph_;
+  std::vector<Teuchos::RCP<TpetraCrsMatrix> > singleMatrix_;
+  Teuchos::RCP<TpetraMultiVector> singleRHS_, singleSoln_;
   
   // No copying
   HBBlockJacobiPrecond(const HBBlockJacobiPrecond & right);

@@ -53,10 +53,7 @@
 #include <N_ERH_ErrorMgr.h>
 
 #include <N_LAS_SimpleSolver.h>
-#include <N_LAS_AmesosSolver.h>
 #include <N_LAS_IRSolver.h>
-#include <N_LAS_AztecOOSolver.h>
-#include <N_LAS_KSparseSolver.h>
 #include <N_LAS_BelosSolver.h>
 #ifdef Xyce_SHYLU
 #include <N_LAS_ShyLUSolver.h>
@@ -94,16 +91,16 @@ TranSolverFactory::create(
     return new SimpleSolver(problem, options);
 
 #ifdef Xyce_PARALLEL_MPI
-  std::string type = "AZTECOO";
+  std::string type = "BELOS";
   if (!problem.matrixFree() && lsDim < Xyce::Linear::iterativeMin)
   {
-    type = "KLU";
+    type = "KLU2";
   }
 #else
-  std::string type = "KLU";
+  std::string type = "KLU2";
   if (problem.matrixFree())
   {
-    type = "AZTECOO";
+    type = "BELOS";
   }
 #endif
 
@@ -125,20 +122,22 @@ TranSolverFactory::create(
   // If the linear problem is matrix free, make sure an iterative method is being used.
   if (problem.matrixFree())
   {
-    if ((type != "AZTECOO") && (type != "BELOS"))
+    if (type != "BELOS")
     {
-      std::string msg = "The linear solver option that was specified is not compatible with a matrix free analysis type, changing to AZTECOO";
+      std::string msg = "The linear solver option that was specified is not compatible with a matrix free analysis type, changing to BELOS";
       Report::UserWarning0() << msg;
-      type = "AZTECOO";
+      type = "BELOS";
     }
   }
 
-  if( type == "AZTECOO" )
-    return new AztecOOSolver( problem, options );
+  // AZTECOO is removed in Trilinos 17.x; redirect to Belos.
+  if( type == "AZTECOO" ) {
+    Report::UserWarning0()
+      << "AztecOO is not available in Trilinos 17.x, using Belos instead.";
+    return new BelosSolver( problem, options );
+  }
   else if( type == "BELOS" )
     return new BelosSolver( problem, options );
-  else if( type == "KSPARSE" )
-    return new KSparseSolver( problem, options );
 #ifdef Xyce_SHYLU
   else if( type == "SHYLU" )
     return new ShyLUSolver( problem, options );
@@ -150,7 +149,7 @@ TranSolverFactory::create(
   else if( type == "IR" )
     return new IRSolver( problem, options );
   else
-    return new AmesosSolver( type, problem, options);
+    return new BelosSolver( problem, options );
 
   return 0;
 }

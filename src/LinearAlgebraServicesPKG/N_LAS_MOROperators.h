@@ -22,7 +22,7 @@
 
 //-----------------------------------------------------------------------------
 //
-// Purpose        : Specification file for operators that are necessary for 
+// Purpose        : Specification file for operators that are necessary for
 //                  performing model-order reduction.
 //
 // Special Notes  :
@@ -46,37 +46,41 @@
 #include <N_LAS_Solver.h>
 #include <N_LAS_MultiVector.h>
 #include <N_LAS_Matrix.h>
+#include <N_LAS_TpetraProblem.h>
 #include <N_PDS_ParMap.h>
 
 // ----------  Other Includes   ----------
 
-// Include header for Epetra compressed-row storage matrix and linear problem
-#include "Epetra_Operator.h"
-#include "Epetra_CrsMatrix.h"
-#include "Epetra_LinearProblem.h"
-#include "Epetra_Map.h" 
-
-// Include selected communicator class and map required by Epetra objects
-#ifdef EPETRA_MPI
-#include "Epetra_MpiComm.h"
-#else
-#include "Epetra_SerialComm.h"
-#endif
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
+#include <Tpetra_Operator.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_Map.hpp>
 
 #include <Teuchos_SerialDenseMatrix.hpp>
 
 namespace Xyce {
 namespace Linear {
 
+// Tpetra type traits for Xyce
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraOperator = Tpetra::Operator<Scalar,LO,GO,Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar,LO,GO,Node>;
+using TpetraMap = Tpetra::Map<LO,GO,Node>;
+
 //-----------------------------------------------------------------------------
 // Class         : MORGenOp
-// Purpose       : Implementation of the Epetra_Operator interface to define
+// Purpose       : Implementation of the Tpetra::Operator interface to define
 //                 inv(A)*B, where inv(A) is computed by Amesos.
 // Special Notes :
 // Creator       : Heidi Thornquist, SNL
 // Creation Date : 06/04/12
 //-----------------------------------------------------------------------------
-class MORGenOp : public virtual Epetra_Operator
+class MORGenOp : public virtual Tpetra::Operator<Scalar,LO,GO,Node>
 {
 public:
   // Basic constructor
@@ -86,34 +90,37 @@ public:
   // Destructor
   ~MORGenOp() {};
 
-  // Methods for supporting Epetra_Operator interface
-  int Apply(const Epetra_MultiVector& X, Epetra_MultiVector& Y ) const;
+  // Methods for supporting Tpetra::Operator interface
+  void apply(const TpetraMultiVector& X, TpetraMultiVector& Y,
+            Teuchos::ETransp mode = Teuchos::NO_TRANS,
+            Scalar alpha = Teuchos::ScalarTraits<Scalar>::one(),
+            Scalar beta = Teuchos::ScalarTraits<Scalar>::zero() ) const override;
   const char* Label() const { return "Amesos direct solver for applying A^{-1}B"; }
   bool UseTranspose() const { return useTranspose_; }
   int SetUseTranspose( bool useTranspose ) { useTranspose_ = useTranspose; return 0; }
-  const Epetra_Comm& Comm() const { return B_->Comm(); };
-  const Epetra_Map& OperatorDomainMap() const { return B_->OperatorDomainMap(); }
-  const Epetra_Map& OperatorRangeMap() const { return B_->OperatorRangeMap(); }
+  Teuchos::RCP<const TpetraMap> getDomainMap() const { return B_->getDomainMap(); }
+  Teuchos::RCP<const TpetraMap> getRangeMap() const { return B_->getRangeMap(); }
+  Teuchos::RCP<const Teuchos::Comm<int>> getComm() const { return B_->getDomainMap()->getComm(); }
 
-  // Epetra_Operator interface methods that are not supported.
+  // Tpetra::Operator interface methods that are not supported.
   // Note:  ApplyInverse not defined because M not guaranteed to have an inverse.
-  int ApplyInverse(const Epetra_MultiVector& X, Epetra_MultiVector& Y ) const { return -1; }
+  int ApplyInverse(const TpetraMultiVector& X, TpetraMultiVector& Y ) const { return -1; }
   bool HasNormInf() const { return false; };
   double NormInf() const { return -1.0; };
-   
-private:  
+
+private:
   // Default constructor
   MORGenOp () {};
-  
-  // Copy constructor 
+
+  // Copy constructor
   MORGenOp ( const MORGenOp& genOp ) {};
-  
-  // Epetra_LinearProblem contained in the Amesos_BaseSolver
+
+  // Tpetra_LinearProblem contained in the Amesos_BaseSolver
   bool reuseFactors_, useTranspose_;
   Teuchos::RCP<Linear::Solver> solver_;
-  Teuchos::RCP<Epetra_Operator> B_;
-  Teuchos::RCP<Epetra_LinearProblem> problem_;
-  
+  Teuchos::RCP<TpetraOperator> B_;
+  Teuchos::RCP<TpetraProblem> problem_;
+
 };
 
 // Generate basis vectors for K(inv(G + s0*C)*C, R), where Op = inv(G + s0*C)*C

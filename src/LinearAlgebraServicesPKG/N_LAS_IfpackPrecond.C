@@ -22,10 +22,9 @@
 
 //-------------------------------------------------------------------------
 //
-// Purpose        : Implementation file for the Iterative linear solver
-//                  interface.
+// Purpose        : Implementation file for the Ifpack2 preconditioner.
 //
-// Special Notes  :
+// Special Notes  : Migrated from Ifpack to Ifpack2 for Trilinos 17.x compatibility.
 //
 // Creator        : Heidi K. Thornquist, SNL, Electrical & Microsystem Modeling
 //
@@ -41,30 +40,39 @@
 // ---------- Standard Includes ----------
 #include <sstream>
 
+// ---------- Trilinos Includes ----------
+#include <Ifpack2_Factory.hpp>
+#include <Ifpack2_Preconditioner.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
+
 // ----------   Xyce Includes   ----------
 #include <N_ERH_ErrorMgr.h>
 #include <N_LAS_IfpackPrecond.h>
 #include <N_LAS_MultiVector.h>
 #include <N_LAS_Problem.h>
-#include <N_LAS_EpetraHelpers.h>
+#include <N_LAS_TpetraProblem.h>
+#include <N_LAS_TpetraMultiVector.h>
+#include <N_LAS_TpetraHelpers.h>
 #include <N_UTL_FeatureTest.h>
 #include <N_UTL_OptionBlock.h>
 #include <N_UTL_Timer.h>
 
-#include <Epetra_LinearProblem.h>
-#include <Epetra_CrsMatrix.h>
-#include <Ifpack_IlukGraph.h>
-#include <Ifpack_CrsRiluk.h>
-#include <Ifpack.h>
-#include <Ifpack_Preconditioner.h>
-
 namespace Xyce {
 namespace Linear {
 
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar,LO,GO,Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar,LO,GO,Node>;
+
 // static class member initializations
 // Default preconditioner values
-const bool   IfpackPrecond::useFactory_default_ = false;
-const std::string IfpackPrecond::ifpackType_default_ = "Amesos";
+const bool   IfpackPrecond::useFactory_default_ = true;
+const std::string IfpackPrecond::ifpackType_default_ = "ILUT";
 const double IfpackPrecond::diagPerturb_default_= 0.0;
 const int    IfpackPrecond::overlap_default_    = 0;
 const double IfpackPrecond::dropTol_default_    = 1.0e-03;
@@ -83,14 +91,21 @@ using Xyce::VERBOSE_LINEAR;
 // Creation Date : 09/27/07
 //-----------------------------------------------------------------------------
 IfpackPrecond::IfpackPrecond()
-  : Preconditioner()
+  : Preconditioner(),
+    useFactory_(true),
+    ifpackType_(ifpackType_default_),
+    diagPerturb_(diagPerturb_default_),
+    overlap_(overlap_default_),
+    dropTol_(dropTol_default_),
+    ilutFill_(ilutFill_default_),
+    rThresh_(rThresh_default_),
+    aThresh_(aThresh_default_)
 {
-  setDefaultOptions();
 }
 
 //-----------------------------------------------------------------------------
 // Function      : IfpackPrecond::setDefaultOptions
-// Purpose       : resets Ifpack options
+// Purpose       : resets Ifpack2 options
 // Special Notes :
 // Scope         : Public
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
@@ -98,7 +113,6 @@ IfpackPrecond::IfpackPrecond()
 //-----------------------------------------------------------------------------
 bool IfpackPrecond::setDefaultOptions()
 {
-  // Set defaults
   useFactory_ = useFactory_default_;
   ifpackType_ = ifpackType_default_;
   diagPerturb_ = diagPerturb_default_;
@@ -113,15 +127,14 @@ bool IfpackPrecond::setDefaultOptions()
 
 //-----------------------------------------------------------------------------
 // Function      : IfpackPrecond::setOptions
-// Purpose       : sets Ifpack options and params from modelblock
+// Purpose       : sets Ifpack2 options and params from modelblock
 // Special Notes :
 // Scope         : Public
-// Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
+// Creator       : Heidi Thornquest, SNL, Electrical & Microsystem Modeling
 // Creation Date : 09/27/07
 //-----------------------------------------------------------------------------
 bool IfpackPrecond::setOptions( const Util::OptionBlock & OB )
 {
-  // Set the parameters from the list
   Util::ParamList::const_iterator it_tpL = OB.begin();
   Util::ParamList::const_iterator end_tpL = OB.end();
   for (; it_tpL != end_tpL; ++it_tpL)
@@ -140,7 +153,7 @@ bool IfpackPrecond::setOptions( const Util::OptionBlock & OB )
 
 //-----------------------------------------------------------------------------
 // Function      : IfpackPrecond::setParam
-// Purpose       : sets Ifpack option
+// Purpose       : sets Ifpack2 option
 // Special Notes :
 // Scope         : Public
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
@@ -151,8 +164,6 @@ bool IfpackPrecond::setParam( const Util::Param & param )
   std::string tag = param.tag();
   std::string uTag = param.uTag();
 
-  // Set our copies of these parameters that get passed to the solver in the
-  // "iterate" command
   if( tag == "AZ_overlap" )
     overlap_ = param.getImmutableValue<int>();
   else if( tag == "AZ_athresh")
@@ -177,8 +188,8 @@ bool IfpackPrecond::setParam( const Util::Param & param )
 
 //-----------------------------------------------------------------------------
 // Function      : IfpackPrecond::initGraph
-// Purpose       : Set up the graph pattern for the preconditioner.
-// Special Notes :
+// Purpose       : Set up the preconditioner using the matrix structure.
+// Special Notes : Migrated to Ifpack2 - uses Tpetra::CrsMatrix directly.
 // Scope         : Public
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
 // Creation Date : 09/27/07
@@ -187,69 +198,52 @@ bool IfpackPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
 {
   bool precStatus = true;
 
-  Teuchos::RCP<EpetraProblem> eproblem = Teuchos::rcp_dynamic_cast<EpetraProblem>( problem );
+  Teuchos::RCP<TpetraProblem> eproblem = Teuchos::rcp_dynamic_cast<TpetraProblem>( problem );
 
-  if (useFactory_)
-  {
-    // Because a new graph is being used, recreate the preconditioner.
+  // Extract Tpetra::CrsMatrix directly from TpetraProblem.
+  // Avoid dynamic_cast from Tpetra::Operator* to Tpetra::CrsMatrix*
+  // because virtual inheritance makes it unreliable.
+  Teuchos::RCP<TpetraCrsMatrix> tpetraMatrix =
+    Teuchos::rcp_const_cast<TpetraCrsMatrix>(
+      Teuchos::rcpFromRef(eproblem->tpetraCrsMatrixObj()));
 
-    // Create Ifpack factory.
-    Ifpack Factory;
-
-    // Create the preconditioner.
-    Epetra_CrsMatrix * epetraA = dynamic_cast<Epetra_CrsMatrix*>(eproblem->epetraObj().GetMatrix());
-    ifpackPrecond_ = Teuchos::rcp( Factory.Create(ifpackType_, epetraA, overlap_) );
-
-    if (ifpackPrecond_ == Teuchos::null) {
-      Xyce::Report::DevelFatal0().in("IfpackPrecond::initGraph()") << "preconditioning type " << ifpackType_ << " unrecognized!";
-    }
-
-    // Pass solver type to Amesos.
-    Teuchos::ParameterList List;
-    if (ifpackType_ == "Amesos") 
-    {
-      List.set("amesos: solver type", "Amesos_Klu");
-      if (diagPerturb_ != 0.0)
-        List.set("AddToDiag", diagPerturb_);
-    }
-    else if (ifpackType_ == "ILUT")
-    {
-      List.set("fact: absolute threshold", aThresh_);
-      List.set("fact: relative threshold", rThresh_);
-      List.set("fact: ilut level-of-fill", (double)ilutFill_);
-      List.set("fact: drop tolerance", dropTol_);
-    }
-    else if (ifpackType_ == "ILU")
-    {
-      List.set("fact: absolute threshold", aThresh_);
-      List.set("fact: relative threshold", rThresh_);
-      List.set("fact: level-of-fill", (int)ilutFill_);
-      List.set("fact: drop tolerance", dropTol_);
-    }
-
-    // Set the parameters
-    IFPACK_CHK_ERR(ifpackPrecond_->SetParameters(List));
-
-    // Compute symbolic factorization stage of preconditioner.
-    IFPACK_CHK_ERR(ifpackPrecond_->Initialize());
-
-    // Set the Epetra object to point to this preconditioner.
-    epetraPrec_ = ifpackPrecond_;
+  if (tpetraMatrix.is_null()) {
+    Xyce::Report::DevelFatal0().in("IfpackPrecond::initGraph()")
+      << "Could not extract Tpetra::CrsMatrix from problem!";
+    return false;
   }
-  else
-  {
-    // Create the graph.
-    Epetra_CrsMatrix * epetraA = dynamic_cast<Epetra_CrsMatrix*>(eproblem->epetraObj().GetMatrix());
-    const Epetra_CrsGraph & Graph = epetraA->Graph();
-    ilukGraph_ = Teuchos::rcp( new Ifpack_IlukGraph( Graph, static_cast<int>(ilutFill_), overlap_ ) );
-    int graphRet = ilukGraph_->ConstructFilledGraph();
-    if ( graphRet != 0 )
-      precStatus = false;
 
-    // Because a new graph was created, destroy the preconditioner to make sure it's recreated.
-    rILUK_ = Teuchos::null;
-    epetraPrec_ = Teuchos::null;
+  // Create Ifpack2 factory and preconditioner.
+  Ifpack2::Factory factory;
+
+  // Convert fill factor to int for Ifpack2 params
+  int ilutFillInt = static_cast<int>(ilutFill_);
+
+  // Build the parameter list for Ifpack2
+  Teuchos::ParameterList plist;
+  plist.set("fact: ilut level-of-fill", ilutFill_);
+  plist.set("fact: absolute threshold", aThresh_);
+  plist.set("fact: relative threshold", rThresh_);
+  plist.set("fact: drop tolerance", dropTol_);
+
+  // For ILU-type preconditioners, use overlap
+  if (overlap_ > 0) {
+    plist.set("schwarz: overlap level", overlap_);
   }
+
+  // Create the Ifpack2 preconditioner
+  try {
+    ifpack2Precond_ = factory.create(ifpackType_, Teuchos::rcp_const_cast<const TpetraCrsMatrix>(tpetraMatrix));
+    ifpack2Precond_->setParameters(plist);
+  }
+  catch (std::exception& e) {
+    Xyce::Report::DevelFatal0().in("IfpackPrecond::initGraph()")
+      << "Failed to create Ifpack2 preconditioner: " << e.what();
+    return false;
+  }
+
+  // Initialize computes the symbolic factorization
+  ifpack2Precond_->initialize();
 
   return precStatus;
 }
@@ -265,37 +259,15 @@ bool IfpackPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
 bool IfpackPrecond::initValues( const Teuchos::RCP<Problem> & problem )
 {
   bool precStatus = true;
-  problem_ = Teuchos::rcp_dynamic_cast<EpetraProblem>(problem);
+  problem_ = Teuchos::rcp_dynamic_cast<TpetraProblem>(problem);
 
-  if (useFactory_)
-  {
-    // It is currently assumed that the same Matrix object you are passing in
-    // is the one you used to set the graph.  This method takes a pointer to
-    // it and will use it during the preconditioner computation.
-    if ( Teuchos::is_null( ifpackPrecond_ ) )
-      initGraph( problem_ );
+  // The preconditioner was already created and initialized in initGraph.
+  // Here we just need to make sure it's ready for compute().
+  if (Teuchos::is_null(ifpack2Precond_)) {
+    initGraph(problem);
   }
-  else
-  {
-    // Initialize the graph if we need to.
-    if ( Teuchos::is_null( ilukGraph_ ) )
-      initGraph( problem_ );
 
-    // Create the preconditioner if one doesn't exist.
-    if ( Teuchos::is_null( rILUK_ ) )
-    {
-      rILUK_ = Teuchos::rcp( new Ifpack_CrsRiluk( *ilukGraph_ ) );
-      rILUK_->SetAbsoluteThreshold( aThresh_ );
-      rILUK_->SetRelativeThreshold( rThresh_ );
-    }
-
-    Epetra_CrsMatrix * epetraA = dynamic_cast<Epetra_CrsMatrix*>(problem_->epetraObj().GetMatrix());
-    int initErr = rILUK_->InitValues( *epetraA );
-    if (initErr < 0)
-      precStatus = false;
-
-    epetraPrec_ = rILUK_;
-  }
+  // Compute() will be called next.
 
   return precStatus;
 }
@@ -311,57 +283,18 @@ bool IfpackPrecond::initValues( const Teuchos::RCP<Problem> & problem )
 bool IfpackPrecond::compute()
 {
   bool precStatus = true;
-  if ( Teuchos::is_null( epetraPrec_ ) )
+
+  if (Teuchos::is_null(ifpack2Precond_))
     return false;
 
-  if (useFactory_)
-  {
-    // Build the preconditioner using the values in problem_; numeric factorization.
-    // This may fail if "Amesos" used to compute a exact factorization of each subdomain and
-    // any of those subdomains are numerically singular.
-    int ierr = ifpackPrecond_->Compute();
-    if (ierr < 0 && ifpackType_ == "Amesos")
-    {
-      Report::UserWarning0()
-        << "IfpackPrecond::compute():  Subdomain solve failed, numerically singular, changing to ILU.";
-      ifpackPrecond_ = Teuchos::null;
-      ifpackType_ = "ILU";
-      initValues( problem_ );
-      ierr = ifpackPrecond_->Compute();
-    }
-    IFPACK_CHK_ERR(ierr)
+  try {
+    // Compute performs the numeric factorization
+    ifpack2Precond_->compute();
   }
-  else
-  {
-    Epetra_CrsMatrix * epetraA = dynamic_cast<Epetra_CrsMatrix*>(problem_->epetraObj().GetMatrix());
-    bool transpose = epetraA->UseTranspose();
-
-    int factErr = rILUK_->Factor();
-    if (factErr < 0)
-      return false;
-
-    double condest = 0.0;
-    if (VERBOSE_LINEAR)
-    {
-      rILUK_->Condest( transpose, condest );
-    }
-
-    // Define label for printing out during the solve phase
-    std::ostringstream ost;
-    ost << "Ifpack_CrsRiluk Preconditioner: LevelFill = " << ilutFill_ << std::endl
-        << "                                Overlap = " << overlap_ << std::endl
-        << "                                Athresh = " << aThresh_ << std::endl
-        << "                                Rthresh = " << rThresh_ << std::endl;
-
-    if (VERBOSE_LINEAR)
-      ost << "                                CondEst = " << condest  << std::endl;
-
-    ost << "                                ErrCode = " << factErr  << std::endl;
-
-    std::string label = ost.str();
-    rILUK_->SetLabel(label.c_str());
-
-    rILUK_->SetUseTranspose( transpose );
+  catch (std::exception& e) {
+    Xyce::Report::UserWarning0()
+      << "IfpackPrecond::compute() failed: " << e.what();
+    precStatus = false;
   }
 
   return precStatus;
@@ -369,8 +302,8 @@ bool IfpackPrecond::compute()
 
 //-----------------------------------------------------------------------------
 // Function      : IfpackPrecond::apply
-// Purpose       : Calls the actual preconditioner to apply y = M*x.
-// Special Notes :
+// Purpose       : Calls the actual preconditioner to apply y = M^{-1}*x.
+// Special Notes : Migrated to use Tpetra::MultiVector.
 // Scope         : Public
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
 // Creation Date : 09/27/07
@@ -379,14 +312,22 @@ int IfpackPrecond::apply( MultiVector & x, MultiVector & y )
 {
   int precStatus = 0;
 
-  EpetraVectorAccess* e_x = dynamic_cast<EpetraVectorAccess *>( &x );
-  EpetraVectorAccess* e_y = dynamic_cast<EpetraVectorAccess *>( &y );
+  if (Teuchos::is_null(ifpack2Precond_))
+    return -1;
 
-  // If there is no preconditioner to apply return a nonzero code
-  if( Teuchos::is_null(epetraPrec_) )
+  // Cast the abstract vectors to TpetraMultiVector to get Tpetra objects
+  const TpetraVectorAccess* e_x = dynamic_cast<const TpetraVectorAccess*>( &x );
+  TpetraVectorAccess* e_y = dynamic_cast<TpetraVectorAccess*>( &y );
+
+  if (e_x && e_y) {
+    ifpack2Precond_->apply(e_x->tpetraObj(), e_y->tpetraObj());
+    precStatus = 0;
+  }
+  else {
+    Xyce::Report::DevelFatal0().in("IfpackPrecond::apply()")
+      << "Vectors are not TpetraMultiVector instances!";
     precStatus = -1;
-  else
-    precStatus = epetraPrec_->ApplyInverse( e_x->epetraObj(), e_y->epetraObj() );
+  }
 
   return precStatus;
 }

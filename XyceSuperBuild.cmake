@@ -81,22 +81,24 @@ list(APPEND TRILINOS_PARALLEL_ARGS
   ${DEFAULT_ARGS}
   -DTrilinos_ENABLE_NOX=ON
   -DNOX_ENABLE_LOCA=ON
-  -DTrilinos_ENABLE_EpetraExt=ON
-  -DEpetraExt_BUILD_BTF=ON
-  -DEpetraExt_BUILD_EXPERIMENTAL=ON
-  -DEpetraExt_BUILD_GRAPH_REORDERINGS=ON
+  -DNOX_ENABLE_EPETRA=OFF
+  -DNOX_ENABLE_AztecOO=OFF
+  -DNOX_ENABLE_Ifpack=OFF
   -DTrilinos_ENABLE_TrilinosCouplings=ON
-  -DTrilinos_ENABLE_Ifpack=ON
+  -DTrilinos_ENABLE_Ifpack2=ON
   -DTrilinos_ENABLE_ShyLU=ON
-  -DTrilinos_ENABLE_Isorropia=ON
-  -DTrilinos_ENABLE_AztecOO=ON
   -DTrilinos_ENABLE_Belos=ON
   -DTrilinos_ENABLE_Teuchos=ON
   -DTeuchos_ENABLE_COMPLEX=ON
-  -DTrilinos_ENABLE_Amesos=ON
-  -DAmesos_ENABLE_KLU=ON
+  -DTrilinos_ENABLE_Amesos2=ON
+  -DAmesos2_ENABLE_Basker=ON
+  -DAmesos2_ENABLE_KLU2=ON
   -DTrilinos_ENABLE_Sacado=ON
-  -DTrilinos_ENABLE_Kokkos=OFF
+  -DTrilinos_ENABLE_Kokkos=ON
+  -DTrilinos_ENABLE_Tpetra=ON
+  -DTrilinos_ENABLE_Thyra=ON
+  -DTrilinos_ENABLE_MueLu=ON
+  -DTrilinos_ENABLE_Zoltan2=ON
   -DTrilinos_ENABLE_Zoltan=ON
   -DTrilinos_ENABLE_ALL_OPTIONAL_PACKAGES=OFF
   -DTrilinos_ENABLE_CXX11=ON
@@ -114,21 +116,24 @@ list (APPEND TRILINOS_SERIAL_ARGS
   ${DEFAULT_ARGS}
   -DTrilinos_ENABLE_NOX=ON
     -DNOX_ENABLE_LOCA=ON
-  -DTrilinos_ENABLE_EpetraExt=ON
-    -DEpetraExt_BUILD_BTF=ON
-    -DEpetraExt_BUILD_EXPERIMENTAL=ON
-    -DEpetraExt_BUILD_GRAPH_REORDERINGS=ON
+    -DNOX_ENABLE_EPETRA=OFF
+    -DNOX_ENABLE_AztecOO=OFF
+    -DNOX_ENABLE_Ifpack=OFF
   -DTrilinos_ENABLE_TrilinosCouplings=ON
-  -DTrilinos_ENABLE_Ifpack=ON
-  -DTrilinos_ENABLE_Isorropia=OFF
-  -DTrilinos_ENABLE_AztecOO=ON
+  -DTrilinos_ENABLE_Ifpack2=ON
   -DTrilinos_ENABLE_Belos=ON
   -DTrilinos_ENABLE_Teuchos=ON
     -DTeuchos_ENABLE_COMPLEX=ON
-  -DTrilinos_ENABLE_Amesos=ON
-    -DAmesos_ENABLE_KLU=ON
+  -DTrilinos_ENABLE_Amesos2=ON
+    -DAmesos2_ENABLE_Basker=ON
+    -DAmesos2_ENABLE_KLU2=ON
   -DTrilinos_ENABLE_Sacado=ON
-  -DTrilinos_ENABLE_Kokkos=OFF
+  -DTrilinos_ENABLE_Kokkos=ON
+  -DTrilinos_ENABLE_Tpetra=ON
+  -DTrilinos_ENABLE_Thyra=ON
+  -DTrilinos_ENABLE_MueLu=ON
+  -DTrilinos_ENABLE_Zoltan2=ON
+  -DTrilinos_ENABLE_Zoltan=ON
   -DTrilinos_ENABLE_ALL_OPTIONAL_PACKAGES=OFF
   -DTrilinos_ENABLE_CXX11=ON
   -DTPL_ENABLE_AMD=ON
@@ -216,7 +221,6 @@ ExternalProject_Add(Trilinos
   GIT_TAG trilinos-release-12-12-1
   GIT_SHALLOW True
   LIST_SEPARATOR | # Use the alternate list separator
-  PATCH_COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Patch_EpetraExt_Transform_Composite.h <SOURCE_DIR>/packages/epetraext/src/transform/EpetraExt_Transform_Composite.h
   CMAKE_ARGS ${Xyce_TRILINOS_ARGS}
 )
 

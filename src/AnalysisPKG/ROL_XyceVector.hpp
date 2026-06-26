@@ -36,18 +36,6 @@
 #include "N_UTL_FeatureTest.h"
 #include "N_UTL_Math.h"
 
-/*
-// Epetra includes
-#include "Epetra_MultiVector.h"
-#include "Epetra_Vector.h"
-#include "Epetra_Map.h"
-#include "Epetra_LocalMap.h"
-#include "Epetra_IntVector.h"
-#include "Epetra_Import.h"
-#include "Epetra_Export.h"
-#include "Epetra_Comm.h"
-*/
-
 #include "ROL_Vector.hpp"
 
 #include <fstream>

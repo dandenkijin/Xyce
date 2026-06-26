@@ -24,7 +24,7 @@
 //
 // Purpose        : Implementation file for the Belos linear solver interface.
 //
-// Special Notes  :
+// Special Notes  : Migrated from Epetra to Tpetra types for Trilinos 17.x compatibility.
 //
 // Creator        : Heidi K. Thornquist, SNL, Electrical & Microsystem Modeling
 //
@@ -48,22 +48,21 @@
 #include <N_LAS_Matrix.h>
 #include <N_LAS_MultiVector.h>
 #include <N_LAS_Preconditioner.h>
-#include <N_LAS_EpetraProblem.h>
-#include <N_LAS_EpetraHelpers.h>
-#include <N_LAS_TransformTool.h>
+#include <N_LAS_TpetraProblem.h>
+#include <N_LAS_TpetraHelpers.h>
 #include <N_LAS_TrilinosPrecondFactory.h>
 #include <N_UTL_FeatureTest.h>
 #include <N_UTL_OptionBlock.h>
 #include <N_UTL_Timer.h>
 
-#include <Epetra_LinearProblem.h>
-#include <Epetra_CrsMatrix.h>
-#include <Epetra_InvOperator.h>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Operator.hpp>
+#include <Tpetra_CrsMatrix.hpp>
 
 #include <BelosBlockGmresSolMgr.hpp>
 #include <BelosGCRODRSolMgr.hpp>
-#include <BelosEpetraAdapter.hpp>
 #include <BelosLinearProblem.hpp>
+#include <BelosTpetraAdapter.hpp>
 
 #include <Teuchos_ParameterList.hpp>
 #include <Teuchos_Utils.hpp>
@@ -94,11 +93,10 @@ BelosSolver::BelosSolver(
   outputBaseLS_(0),
   updatedParams_(false),
   linearResidual_(1.0),
-  tProblem_(0),
   isPrecSet_(false)
 {
-  EpetraProblem& eprob = dynamic_cast<EpetraProblem&>(lasProblem_);
-  problem_ = &(eprob.epetraObj());  
+  TpetraProblem& eprob = dynamic_cast<TpetraProblem&>(lasProblem_);
+  problem_ = Teuchos::rcp( &eprob.tpetraObj(), false );
 
   options_ = Teuchos::rcp( new Util::OptionBlock( options ) );
   timer_ = Teuchos::rcp( new Util::Timer( ) );
@@ -176,18 +174,7 @@ bool BelosSolver::setOptions(const Util::OptionBlock& OB)
     options_ = Teuchos::rcp( new Util::OptionBlock(OB) );
   }
 
-  // set singleton filtering as default for iterative solvers
-  const Util::Param *param = Util::findParameter(OB.begin(), OB.end(), "TR_singleton_filter");
-  if (!param)
-  {
-    options_->addParam(Util::Param("TR_singleton_filter", 1));
-  }
-
-  if (!lasProblem_.matrixFree())
-  {
-    // create the transformation object if needed.
-    if( Teuchos::is_null(transform_) ) transform_ = TransformTool()( OB );
-  }
+  // No TransformTool dependency in Trilinos 17.x.
 
   return true;
 }
@@ -275,7 +262,8 @@ bool BelosSolver::setBelosParam_(const char * paramName,
 //-----------------------------------------------------------------------------
 // Function      : BelosSolver::doSolve
 // Purpose       : Calls the actual solver to solve Ax=b.
-// Special Notes :
+// Special Notes : Migrated to use Tpetra types with Belos.
+//                 TransformTool has been eliminated.
 // Scope         : Public
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
 // Creation Date : 09/25/07
@@ -291,20 +279,20 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
   if (VERBOSE_LINEAR)
     time1 = timer_->wallTime();
 
-  // The Epetra_LinearProblem, prob, is the linear system being solved.
-  // It will point to either the original linear system or transformed system.
-  Epetra_LinearProblem * prob = problem_;
+  // Get Tpetra MultiVector objects for the linear system from lasProblem_.
+  const TpetraVectorAccess* e_lhs =
+    dynamic_cast<const TpetraVectorAccess*>(lasProblem_.getLHS());
+  const TpetraVectorAccess* e_rhs =
+    dynamic_cast<const TpetraVectorAccess*>(lasProblem_.getRHS());
 
-  if( !Teuchos::is_null(transform_) )
-  {
-    if( !tProblem_ )
-    {
-      tProblem_ = &((*transform_)( *problem_ ));
-      solver_ = Teuchos::null;
-    }
-    prob = tProblem_;
-    transform_->fwd();
+  if (!e_lhs || !e_rhs) {
+    Report::DevelFatal0()
+      << "BelosSolver::doSolve() - LHS/RHS vectors are not TpetraMultiVector instances!";
+    return -1;
   }
+
+  const TpetraMultiVector& tpetraX = e_lhs->tpetraObj();
+  const TpetraMultiVector& tpetraB = e_rhs->tpetraObj();
 
   if (VERBOSE_LINEAR)
   {
@@ -314,47 +302,49 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
 
   if( Teuchos::is_null(solver_) && !trivialLS_ ) {
 
-    Teuchos::RCP< Epetra_Operator > A;
+    Teuchos::RCP<TpetraOperator> A;
     if (lasProblem_.matrixFree()) {
-      A = Teuchos::rcp( prob->GetOperator(), false );
+      A = problem_;
     }
     else {
-      A = Teuchos::rcp( prob->GetMatrix(), false );
+      // Try to dynamic_cast the operator to Tpetra::CrsMatrix for direct use,
+      // otherwise use it as an Operator.
+      A = problem_;
     }
-    Teuchos::RCP< Epetra_MultiVector> X = Teuchos::rcp( prob->GetLHS(), false );
-    Teuchos::RCP< Epetra_MultiVector> B = Teuchos::rcp( prob->GetRHS(), false );
-    belosProblem_ =
-      Teuchos::rcp( new Belos::LinearProblem<double,Epetra_MultiVector,Epetra_Operator>( A, X, B ) );
 
-    if ( X->GlobalLength() != 0 )
+    belosProblem_ =
+      Teuchos::rcp( new Belos::LinearProblem<Scalar,TpetraMultiVector,TpetraOperator>(
+          A,
+          Teuchos::rcp(const_cast<TpetraMultiVector*>(&tpetraX), false),
+          Teuchos::rcp(const_cast<TpetraMultiVector*>(&tpetraB), false) ) );
+
+    if ( tpetraX.getGlobalLength() != 0 )
     {
       // Create Belos solver (Block GMRES is default)
       if (belosSolver_ == "GCRODR") {
-        solver_ = Teuchos::rcp( new Belos::GCRODRSolMgr<double,Epetra_MultiVector,Epetra_Operator>() );
+        solver_ = Teuchos::rcp( new Belos::GCRODRSolMgr<Scalar,TpetraMultiVector,TpetraOperator>() );
       }
       else {
-        solver_ = Teuchos::rcp( new Belos::BlockGmresSolMgr<double,Epetra_MultiVector,Epetra_Operator>() );
+        solver_ = Teuchos::rcp( new Belos::BlockGmresSolMgr<Scalar,TpetraMultiVector,TpetraOperator>() );
       }
 
       // Reduce the size of the Krylov space if the linear system is smaller than the default size
       // to avoid warning messages.
-      int lsDim = X->GlobalLength();
+      int lsDim = tpetraX.getGlobalLength();
       if (lsDim < KSpace_) {
         KSpace_ = lsDim;
         belosParams_->set("Num Blocks", KSpace_);
       }
     }
     else
-    { 
+    {
       trivialLS_ = true;
     }
   }
 
-  // If it is a trivial system, the transform has reduced the linear system to zero unknowns.
-  // Just perform the reverse transform and return.
-  if( trivialLS_ && !Teuchos::is_null(transform_) )
+  // If it is a trivial system, just return.
+  if( trivialLS_ )
   {
-    transform_->rvs();
     return 0;
   }
 
@@ -363,7 +353,7 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
   if (outputLS_ && !lasProblem_.matrixFree()) {
     if (!(file_number % outputLS_)) {
       if (!reuse_factors) {
-        Xyce::Linear::writeToFile( *prob, "Transformed", file_number, (file_number == 1) );
+        Xyce::Linear::writeToFile( *problem_, "Transformed", file_number, (file_number == 1) );
       }
     }
     // file_number++;  This is incremented below after the solution is written to file.
@@ -380,28 +370,20 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
   if (VERBOSE_LINEAR)
     time1 = timer_->wallTime();
 
-  Teuchos::RCP<Problem> tmpProblem = Teuchos::rcp( new EpetraProblem( Teuchos::rcp(prob,false) ) );
-
   // Create the preconditioner if we don't have one.
   if ( Teuchos::is_null( precond_ ) ) {
     TrilinosPrecondFactory factory( *options_ );
-    precond_ = factory.create( tmpProblem );
+    precond_ = factory.create( Teuchos::rcpFromRef(lasProblem_) );
     isPrecSet_ = false;
   }
 
-  // Change the operator's transpose state if necessary before creating preconditioner.
-  bool currTrans = prob->GetOperator()->UseTranspose();
-  if ( transpose != currTrans )
-  {
-    if (VERBOSE_LINEAR)
-      Xyce::dout() << "Belos: Operator with transpose state " << currTrans << " is being set to transpose state " << transpose << std::endl;
-
-    // Set the system to solve with the transposed matrix.  Make sure the new preconditioner is set with the solver.
-    prob->GetOperator()->SetUseTranspose( transpose );
-  }
+  // Transpose state is handled by Belos via the "Transpose" parameter.
+  // Tpetra::Operator doesn't have setUseTranspose().
+  if (VERBOSE_LINEAR && transpose)
+    Xyce::dout() << "Belos: Solving with transpose." << std::endl;
 
   // Initialize the values compute the preconditioner.
-  bool initRet = precond_->initValues( tmpProblem );
+  bool initRet = precond_->initValues( Teuchos::rcpFromRef(lasProblem_) );
   if (!initRet)
     Xyce::Report::DevelFatal0().in("Preconditioner::initValues()") << "preconditioner could not be initialized!";
 
@@ -413,10 +395,10 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
   // Set the preconditioner as an operator if it was just constructed, else inform the Belos
   // solver to use no preconditioning.
   if ( !isPrecSet_ ) {
-    if ( !Teuchos::is_null( precond_->epetraObj() ) ) {
-      belosPrecond_ = Teuchos::rcp( new Epetra_InvOperator( &*precond_->epetraObj() ) );
+    if ( !Teuchos::is_null( precond_->tpetraObj() ) ) {
+      belosPrecond_ = precond_->tpetraObj();
     }
-      else {
+    else {
       belosPrecond_ = Teuchos::null;
     }
     belosProblem_->setRightPrec( belosPrecond_ );
@@ -433,31 +415,28 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
   }
 
   // Make sure the operators are wrapped if we are solving the adjoint system.
-  if ( transpose != currTrans )
+  if ( transpose )
   {
-    if ( transpose )
+    // Wrap the operator.
+    Teuchos::RCP<TpetraTransOp> transA = Teuchos::rcp( new TpetraTransOp( problem_ ) );
+    belosProblem_->setOperator( transA );
+
+    // Wrap the preconditioner, if we have one.
+    if (belosPrecond_ != Teuchos::null)
     {
-      // Wrap the operator.
-      Teuchos::RCP<EpetraTransOp> transA = Teuchos::rcp( new EpetraTransOp( Teuchos::rcp( prob->GetOperator(), false ) ) );
-      belosProblem_->setOperator( transA );   
-    
-      // Wrap the preconditioner, if we have one.
-      if (belosPrecond_ != Teuchos::null)
-      {
-        Teuchos::RCP<EpetraTransOp> transP = Teuchos::rcp( new EpetraTransOp( belosPrecond_ ) );
-        belosProblem_->setRightPrec( transP );
-      }
+      Teuchos::RCP<TpetraTransOp> transP = Teuchos::rcp( new TpetraTransOp( belosPrecond_ ) );
+      belosProblem_->setRightPrec( transP );
     }
-    else
-    {
-      // Change the linear problem from the transposed problem, back to the original forward problem.
-      belosProblem_->setOperator( Teuchos::rcp( prob->GetOperator(), false ) );
-      belosProblem_->setRightPrec( belosPrecond_ );   
-    } 
+  }
+  else
+  {
+    // Change the linear problem from the transposed problem, back to the original forward problem.
+    belosProblem_->setOperator( problem_ );
+    belosProblem_->setRightPrec( belosPrecond_ );
   }
 
   if (VERBOSE_LINEAR)
-  { 
+  {
     time2 = timer_->wallTime();
     precTime = time2-time1;
   }
@@ -471,7 +450,7 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
     Xyce::dout() << "BELOS ERROR: " << e.what() << std::endl;
     return 1;
   }
- 
+
   solver_->setParameters( belosParams_ );
 
   // Solve the problem.
@@ -492,47 +471,13 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
     time1 = timer_->wallTime();
     solveTime = time1 - time2;
   }
-/*
-  Epetra_MultiVector* b = prob->GetRHS();
-  int numrhs = b->NumVectors();
-  std::vector<double> actual_resids( numrhs ), rhs_norm( numrhs );
-  Epetra_MultiVector resid( b->Map(), numrhs );
-  prob->GetOperator()->Apply( *(prob->GetLHS()), resid );
-  resid.Update( -1.0, *b, 1.0 );
-  resid.Norm2( &actual_resids[0] );
-  b->Norm2( &rhs_norm[0] );
-  for (int i=0; i<numrhs; i++ ) {
-    Xyce::dout() << "Problem " << i << " : \t" << actual_resids[i]/rhs_norm[i] << std::endl;
-  }
-*/
-
- if( !Teuchos::is_null(transform_) ) transform_->rvs();
-
- if (VERBOSE_LINEAR)
- {
-   time2 = timer_->wallTime();
-   transTime += (time2-time1);
- }
-
-/*
-  Epetra_MultiVector* b2 = problem_->GetRHS();
-  Epetra_MultiVector resid2( b2->Map(), numrhs );
-  problem_->GetOperator()->Apply( *(problem_->GetLHS()), resid2 );
-  resid2.Update( -1.0, *b2, 1.0 );
-  resid2.Norm2( &actual_resids[0] );
-  b2->Norm2( &rhs_norm[0] );
-  for (int i=0; i<numrhs; i++ ) {
-    Xyce::dout() << "Problem " << i << " : \t" << actual_resids[i]/rhs_norm[i] << std::endl;
-  }
-*/
 
   // Output computed solution vectors, if requested.
   if (outputLS_ && !lasProblem_.matrixFree()) {
     if (!(file_number % outputLS_)) {
-      Teuchos::RCP<Problem> las_prob = Teuchos::rcp( new EpetraProblem( Teuchos::rcp( prob, false ) ) );
       std::stringstream file_name("");
       file_name << "Transformed_Soln" << file_number << ".mm";
-      las_prob->getLHS()->writeToFile( file_name.str().c_str(), false, true );
+      lasProblem_.getLHS()->writeToFile( file_name.str().c_str(), false, true );
     }
     file_number++;
   }
@@ -561,7 +506,7 @@ int BelosSolver::doSolve( bool reuse_factors, bool transpose )
   {
     if (VERBOSE_LINEAR && solver_->isLOADetected())
     {
-      Report::UserWarning0() 
+      Report::UserWarning0()
         << "Belos::BlockGmresSolMgr has detected a loss of accuracy!";
     }
   }

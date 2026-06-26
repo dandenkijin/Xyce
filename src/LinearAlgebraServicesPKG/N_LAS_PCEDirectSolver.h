@@ -45,8 +45,12 @@
 #include <N_LOA_fwd.h>
 
 #include <N_LAS_Solver.h>
-#include <N_LAS_TransformTool.h>
+// TransformTool eliminated for Trilinos 17.x migration
 #include <N_LAS_BlockMatrixEntry.h>
+#include <N_LAS_TpetraImporter.h>
+#include <N_LAS_TpetraHelpers.h>
+#include <N_LAS_TpetraVector.h>
+#include <N_PDS_TpetraParMap.h>
 
 #include <Teuchos_SerialDenseMatrix.hpp>
 #include <Teuchos_SerialDenseSolver.hpp>
@@ -59,6 +63,10 @@
 
 namespace Xyce {
 namespace Linear {
+
+using TpetraMap = Tpetra::Map<LO, GO, Node>;
+using TpetraImport = Tpetra::Import<LO, GO, Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar, LO, GO, Node>;
 
 //-----------------------------------------------------------------------------
 // Class         : PCEDirectSolver
@@ -183,9 +191,9 @@ private:
 #endif
 
   // Serialized objects for parallel loading.
-  Teuchos::RCP<Epetra_Map> serialMap_;
-  Teuchos::RCP<Epetra_Import> serialImporter_;
-  Teuchos::RCP<Epetra_Vector> serialX_, serialB_;
+  Teuchos::RCP<TpetraMap> serialMap_;
+  Teuchos::RCP<TpetraImport> serialImporter_;
+  Teuchos::RCP<MultiVector> serialX_, serialB_;
 
   //Options
   Util::OptionBlock * options_;

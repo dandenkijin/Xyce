@@ -25,36 +25,38 @@
 //
 #include <Xyce_config.h>
 
-#include <N_LAS_EpetraGraph.h>
-#include <N_LAS_EpetraMultiVector.h>
-#include <N_LAS_EpetraBlockMatrix.h>
-#include <N_LAS_EpetraBlockVector.h>
+#include <N_LAS_TpetraGraph.h>
+#include <N_LAS_TpetraMultiVector.h>
+#include <N_LAS_TpetraBlockMatrix.h>
+#include <N_LAS_TpetraBlockVector.h>
 #include <N_LAS_BlockSystemHelpers.h>
-#include <N_LAS_EpetraVector.h>
+#include <N_LAS_TpetraVector.h>
+#include <N_LAS_TpetraProblem.h>
 
-#include <N_PDS_EpetraParMap.h>
+#include <N_PDS_TpetraParMap.h>
 #ifdef Xyce_PARALLEL_MPI
-#include <N_PDS_EpetraMPIComm.h>
+#include <N_PDS_TpetraMPIComm.h>
 #include <mpi.h>
 #else
-#include <N_PDS_EpetraSerialComm.h>
+#include <N_PDS_TpetraSerialComm.h>
 #endif
 
 #include <N_UTL_Math.h>
 #include <N_ERH_Message.h>
 
-#include <EpetraExt_CrsMatrixIn.h>
-#include <EpetraExt_MultiVectorIn.h>
-#include <Epetra_SerialComm.h>
-#include <Epetra_Map.h>
-#include <Epetra_BlockMap.h>
-#include <Epetra_CrsMatrix.h>
-#include <Epetra_MultiVector.h>
-#include <Epetra_Vector.h>
-#include <Epetra_Export.h>
-#include <Epetra_LinearProblem.h>
+#include <Tpetra_Core.hpp>
+#include <Tpetra_Map.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Export.hpp>
+#include <Tpetra_Import.hpp>
+#include <MatrixMarket_Tpetra.hpp>
+#include <Amesos2.hpp>
+#include <Teuchos_DefaultSerialComm.hpp>
+#include <Teuchos_DefaultMpiComm.hpp>
+#include <Teuchos_RCP.hpp>
 
-#include <Amesos.h>
+#include <Amesos2.hpp>
 
 #include <iostream>
 #include <vector>
@@ -64,10 +66,10 @@ int main(int argc, char* argv[])
   int myPID = 0;
 #ifdef Xyce_PARALLEL_MPI  
   // Initialize MPI (inside the MPIComm creation) 
-  Xyce::Parallel::EpetraMPIComm comm( argc, argv );
+  Xyce::Parallel::TpetraMPIComm comm( argc, argv );
   myPID = comm.procID();
 #else
-  Xyce::Parallel::EpetraSerialComm comm;
+  Xyce::Parallel::TpetraSerialComm comm;
 #endif
 
   // -----------------------------------------------------
@@ -75,44 +77,43 @@ int main(int argc, char* argv[])
   // -----------------------------------------------------
 
   // The memory for these objects will be deleted by the Matrix, Vector objects.
-  Epetra_CrsMatrix *A = 0;
-  Epetra_MultiVector *b = 0;
 
   // Get the filenames
   std::string matrixName = "hb_matrix1.mm";
   std::string rhsName = "hb_rhs1.mm";
 
-  // Read the first matrix in.
-  int finfo = EpetraExt::MatrixMarketFileToCrsMatrix( matrixName.c_str(), *(comm.petraComm()), A );
-  if (finfo!=0 && myPID==0)
-    std::cout << "First matrix file could not be read in!!!, info = "<< finfo << std::endl;
-  //A->SetTracebackMode(2); // Shutdown Epetra Warning tracebacks
+  // Create Teuchos comm for Tpetra I/O
+  Teuchos::RCP<const Teuchos::Comm<int>> teuchosComm;
+#ifdef Xyce_PARALLEL_MPI
+  teuchosComm = Teuchos::rcp(new Teuchos::MpiComm<int>(MPI_COMM_WORLD));
+#else
+  teuchosComm = Teuchos::rcp(new Teuchos::SerialComm<int>());
+#endif
 
-  Epetra_Map const& petraBaseMap = A->RowMap();
-  Epetra_BlockMap const& bMap = dynamic_cast<Epetra_BlockMap const&>(petraBaseMap);
-
-  finfo = EpetraExt::MatrixMarketFileToMultiVector( rhsName.c_str(), bMap, b );
-  if (finfo!=0 && myPID==0)
-    std::cout << "First rhs file could not be read in!!!, info = "<< finfo << std::endl;
+  // Read the first matrix in using Tpetra.
+  auto A = Tpetra::MatrixMarket::Reader<Tpetra::CrsMatrix<Scalar,LO,GO,Node>>::readSparseFile(matrixName, teuchosComm);
+  Teuchos::RCP<const Tpetra::Map<LO,GO,Node>> tpetraBaseMap = A->getRowMap();
+  auto b = Tpetra::MatrixMarket::Reader<Tpetra::MultiVector<Scalar,LO,GO,Node>>::readDenseFile(
+      rhsName, teuchosComm, tpetraBaseMap);
 
   // -----------------------------------------------------
   // First test non-overlapping (ghosted) maps.
   // -----------------------------------------------------
 
   int numBlocks = 2;
-  int numMyElements = petraBaseMap.NumMyElements();
-  Xyce::Parallel::EpetraParMap baseMap( const_cast<Epetra_Map*>(&petraBaseMap), comm );
+  int numMyElements = tpetraBaseMap->getLocalNumElements();
+  Xyce::Parallel::TpetraParMap baseMap( Teuchos::rcp_const_cast<Tpetra::Map<LO,GO,Node>>(tpetraBaseMap), comm );
 
   // Create a block map for a map not including ground nodes.
   Teuchos::RCP<Xyce::Parallel::ParMap> blockMap = Xyce::Linear::createBlockParMap( numBlocks, baseMap ); 
 
   // Create a block vector
-  Xyce::Linear::EpetraBlockVector blockVector( numBlocks, blockMap, Teuchos::rcpFromRef(baseMap) );
+  Xyce::Linear::TpetraBlockVector blockVector( numBlocks, blockMap, Teuchos::rcpFromRef(baseMap) );
 
   // Create a block of vectors using the baseMap
   std::vector<Teuchos::RCP<Xyce::Linear::Vector> > blockVectors( numBlocks );
   for (int i=0; i<numBlocks; ++i) {
-    blockVectors[i] = Teuchos::rcp( new Xyce::Linear::EpetraVector( baseMap ) );
+    blockVectors[i] = Teuchos::rcp( new Xyce::Linear::TpetraVector( baseMap ) );
     blockVectors[i]->putScalar( i+1.0 );  // Initialize each vector
   }
 
@@ -136,7 +137,8 @@ int main(int argc, char* argv[])
 
   int offset = Xyce::Linear::generateOffset( baseMap );
 
-  Xyce::Linear::EpetraGraph baseGraph( Teuchos::rcp( const_cast<Epetra_CrsGraph*>(&(A->Graph())), false ) );
+  Teuchos::RCP<Tpetra::CrsGraph<int,long long,Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>>> graphRef = Teuchos::rcp_const_cast<Tpetra::CrsGraph<int,long long,Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>>>(A->getCrsGraph());
+  Xyce::Linear::TpetraGraph baseGraph( graphRef );
 
   Teuchos::RCP<Xyce::Linear::Graph> blockGraph = 
     Xyce::Linear::createBlockGraph( offset, blockPattern, *blockMap, baseGraph );
@@ -146,12 +148,12 @@ int main(int argc, char* argv[])
   // -----------------------------------------------------
 
   Teuchos::RCP<Xyce::Linear::BlockMatrix> blockMatrix = 
-    Teuchos::rcp ( new Xyce::Linear::EpetraBlockMatrix( numBlocks, offset, blockPattern, blockGraph.get(), &baseGraph ) );
-  Teuchos::RCP<Xyce::Linear::EpetraBlockMatrix> eBlockMatrix =
-    Teuchos::rcp_dynamic_cast<Xyce::Linear::EpetraBlockMatrix>( blockMatrix );
+    Teuchos::rcp ( new Xyce::Linear::TpetraBlockMatrix( numBlocks, offset, blockPattern, blockGraph.get(), &baseGraph ) );
+  Teuchos::RCP<Xyce::Linear::TpetraBlockMatrix> eBlockMatrix =
+    Teuchos::rcp_dynamic_cast<Xyce::Linear::TpetraBlockMatrix>( blockMatrix );
 
   // Insert the linear system on the diagonals and zeros on the off diagonal blocks
-  Xyce::Linear::EpetraMatrix origMatrix( A );
+  Xyce::Linear::TpetraMatrix origMatrix( A.get() );
 
   // First diagonal block
   blockMatrix->put( 0.0 ); // Zero out whole matrix
@@ -160,8 +162,17 @@ int main(int argc, char* argv[])
   blockMatrix->block( 1, 1 ).add( origMatrix );
 
   // Create block vector RHS.
-  Xyce::Linear::EpetraVector origRHS( dynamic_cast<Epetra_Vector *>(b), false );
-  Xyce::Linear::EpetraVector origSoln( baseMap );
+  Xyce::Linear::TpetraVector origRHS( baseMap );
+  Xyce::Linear::TpetraVector origSoln( baseMap );
+  // Copy data from Tpetra MultiVector b into origRHS
+  Teuchos::RCP<const Tpetra::Vector<Scalar,LO,GO,Node>> bView = b->getVector(0);
+  Teuchos::ArrayRCP<const Scalar> bData = bView->getData(0);
+  for (int i = 0; i < numMyElements; ++i) {
+    int gid = tpetraBaseMap->getGlobalElement(i);
+    int lid = baseMap.globalToLocalIndex(gid);
+    if (lid >= 0)
+      origRHS[lid] = bData[i];
+  }
 
   // Call update directly on the returned block
   // Don't save to temporary Vector object, because it would only be a copy.
@@ -170,49 +181,37 @@ int main(int argc, char* argv[])
   blockVector.block( 1 ).update(-1.0, origRHS );;
 
   // -----------------------------------------------------
-  // Solve the block system using Amesos.
+  // Solve the block system using Amesos2 (Tpetra-based).
   // -----------------------------------------------------
- 
-  Amesos amesosFactory;
 
-  Xyce::Linear::EpetraBlockVector blockSoln( numBlocks, blockMap, Teuchos::rcpFromRef(baseMap) );
+  Xyce::Linear::TpetraBlockVector blockSoln( numBlocks, blockMap, Teuchos::rcpFromRef(baseMap) );
   blockSoln.putScalar( 0.0 );
   origSoln.putScalar( 0.0 );
 
-  // Create the original problem and then the block problem
-  Epetra_LinearProblem problem( &origMatrix.epetraObj(), &origSoln.epetraObj(), &origRHS.epetraObj() );
-  Epetra_LinearProblem blockProblem( &eBlockMatrix->epetraObj(), &blockSoln.epetraObj(), &blockVector.epetraObj() );
+  // Create the original problem and then the block problem using Xyce TpetraProblem wrapper
+  Xyce::Linear::TpetraProblem problem( eBlockMatrix.get(), &origSoln, &origRHS );
+  Xyce::Linear::TpetraProblem blockProblem( eBlockMatrix.get(), &blockSoln, &blockVector );
 
-  // Solve the original problem
+  // Solve the original problem using Amesos2
+  Teuchos::RCP<Tpetra::CrsMatrix<Scalar,LO,GO,Node>> tpetraMatrix = Teuchos::rcp_dynamic_cast<Tpetra::CrsMatrix<Scalar,LO,GO,Node>>(Teuchos::rcpFromRef(problem.tpetraObj()));
+  Teuchos::RCP<Amesos2::Solver<Tpetra::CrsMatrix<Scalar,LO,GO,Node>, Tpetra::MultiVector<Scalar,LO,GO,Node>>> solver = Amesos2::create<Tpetra::CrsMatrix<Scalar,LO,GO,Node>, Tpetra::MultiVector<Scalar,LO,GO,Node>>("Basker", tpetraMatrix);
 
-  Teuchos::RCP<Amesos_BaseSolver> solver = Teuchos::rcp( amesosFactory.Create( "Klu", problem ) );
-
-  int linearStatus = solver->SymbolicFactorization();
-  if (linearStatus != 0) Xyce::dout() << "Amesos symbolic factorization exited with error: " << linearStatus;
-
-  linearStatus = solver->NumericFactorization();
-  if (linearStatus != 0) Xyce::dout() << "Amesos numeric factorization exited with error: " << linearStatus;
-  
-  linearStatus = solver->Solve();
-  if (linearStatus != 0) Xyce::dout() << "Amesos solve exited with error: " << linearStatus;
+  solver->symbolicFactorization();
+  solver->numericFactorization();
+  solver->solve();
 
   origSoln.print(Xyce::dout());
 
   // Solve the block problem
+  Teuchos::RCP<Tpetra::CrsMatrix<Scalar,LO,GO,Node>> tpetraBlockMatrix = Teuchos::rcp_dynamic_cast<Tpetra::CrsMatrix<Scalar,LO,GO,Node>>(Teuchos::rcpFromRef(blockProblem.tpetraObj()));
+  Teuchos::RCP<Amesos2::Solver<Tpetra::CrsMatrix<Scalar,LO,GO,Node>, Tpetra::MultiVector<Scalar,LO,GO,Node>>> blockSolver = Amesos2::create<Tpetra::CrsMatrix<Scalar,LO,GO,Node>, Tpetra::MultiVector<Scalar,LO,GO,Node>>("Basker", tpetraBlockMatrix);
 
-  Teuchos::RCP<Amesos_BaseSolver> blockSolver = Teuchos::rcp( amesosFactory.Create( "Klu", blockProblem ) );
+  blockSolver->symbolicFactorization();
+  blockSolver->numericFactorization();
+  blockSolver->solve();
 
-  linearStatus = blockSolver->SymbolicFactorization();
-  if (linearStatus != 0) Xyce::dout() << "Amesos symbolic factorization exited with error: " << linearStatus;
-
-  linearStatus = blockSolver->NumericFactorization();
-  if (linearStatus != 0) Xyce::dout() << "Amesos numeric factorization exited with error: " << linearStatus;
-  
-  linearStatus = blockSolver->Solve();
-  if (linearStatus != 0) Xyce::dout() << "Amesos solve exited with error: " << linearStatus;
- 
   blockSoln.print(Xyce::dout());
-  
+
   return 0;
 
 }

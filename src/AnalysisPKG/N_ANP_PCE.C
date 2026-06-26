@@ -54,10 +54,12 @@
 
 #include <N_PDS_ParMap.h>
 #include <N_PDS_Comm.h>
+#include <N_PDS_TpetraMPIComm.h>
+#include <N_PDS_TpetraSerialComm.h>
 #include <N_PDS_MPI.h>
 #include <N_PDS_Manager.h>
 #include <N_PDS_Serial.h>
-#include <N_PDS_EpetraHelpers.h>
+
 
 #include <N_TIA_StepErrorControl.h>
 #include <N_TIA_DataStore.h>
@@ -76,7 +78,7 @@
 // new PCE loader class
 #include <N_LOA_PCELoader.h>
 
-#include <N_LAS_EpetraGraph.h>
+
 #include <N_LAS_BlockSystemHelpers.h>
 #include <N_LAS_BlockVector.h>
 #include <N_LAS_System.h>
@@ -84,6 +86,8 @@
 #include <N_LAS_PCEBuilder.h>
 #include <N_LAS_PCESolverFactory.h>
 #include <N_LAS_TranSolverFactory.h>
+#include <N_LAS_Graph.h>
+#include <N_LAS_TpetraGraph.h>
 
 #include <N_PDS_fwd.h>
 
@@ -984,19 +988,32 @@ void PCE::setupStokhosObjects ()
   UQ::setupPCEQuadPoints ( basis, quadMethod, expnMethod, samplingVector_, covMatrix_, meanVec_, X_, Y_);
   numQuadPoints_ = quadMethod->size();
 
-  Epetra_Comm* petraComm = Parallel::getEpetraComm( analysisManager_.getPDSManager()->getPDSComm() );
+  // Get Teuchos::Comm from the PDS communicator.
+  // Cast to the concrete communicator type to access the Teuchos comm.
+  const Parallel::Communicator* pdsComm = analysisManager_.getPDSManager()->getPDSComm();
+  const Parallel::TpetraMPIComm* mpiComm = dynamic_cast<const Parallel::TpetraMPIComm*>(pdsComm);
+  const Parallel::TpetraSerialComm* serialComm = dynamic_cast<const Parallel::TpetraSerialComm*>(pdsComm);
+  Teuchos::RCP<const Teuchos::Comm<int> > teuchosComm;
+  if (mpiComm) {
+    teuchosComm = Teuchos::rcpFromRef(mpiComm->teuchosComm());
+  } else if (serialComm) {
+    teuchosComm = Teuchos::rcpFromRef(serialComm->teuchosComm());
+  } else {
+    Report::DevelFatal0()
+      << "N_ANP_PCE: Could not get Teuchos::Comm from PDS communicator.";
+  }
 
   if (outputStochasticMatrix_)
   {
     // this is to give a nice SPY plot of the stochastic block matrix structure
     std::string file="A.mm";
-    Stokhos::sparse3Tensor2MatrixMarket(
-        *basis, 
-        *Cijk, 
-        *petraComm, file);
+    Stokhos::sparse3Tensor2TpetraMatrixMarket<Linear::LO,Linear::GO,Linear::Node,int,double>(
+        *basis,
+        *Cijk,
+        teuchosComm, file);
   }
 
-  pceGraph = rcp( new Linear::EpetraGraph( Stokhos::sparse3Tensor2CrsGraph(*basis, *Cijk, *petraComm ) ) );
+  pceGraph = rcp( new Linear::TpetraGraph( Stokhos::sparse3Tensor2TpetraCrsGraph<Linear::LO,Linear::GO,Linear::Node>(*basis, *Cijk, teuchosComm ) ) );
 
   numBlockRows_ = pceGraph->numLocalEntities();
 
@@ -2009,32 +2026,14 @@ void populateMetadata(IO::PkgOptionsMgr & options_manager)
     parameters.insert(Util::ParamMap::value_type("AZ_rthresh", Util::Param("AZ_rthresh", 1.0001)));
     parameters.insert(Util::ParamMap::value_type("AZ_athresh", Util::Param("AZ_athresh", 1.0E-4)));
     parameters.insert(Util::ParamMap::value_type("AZ_filter", Util::Param("AZ_filter", 0.0)));
-    parameters.insert(Util::ParamMap::value_type("TR_partition", Util::Param("TR_partition", 1)));
-    parameters.insert(Util::ParamMap::value_type("TR_partition_type", Util::Param("TR_partition_type", "HYPERGRAPH")));
 #ifdef Xyce_SHYLU
     parameters.insert(Util::ParamMap::value_type("ShyLU_rthresh", Util::Param("ShyLU_rthresh", 1.0E-3)));
 #endif
-    parameters.insert(Util::ParamMap::value_type("TR_reindex", Util::Param("TR_reindex", 1)));
-    parameters.insert(Util::ParamMap::value_type("TR_solvermap", Util::Param("TR_solvermap", 1)));
-    parameters.insert(Util::ParamMap::value_type("TR_amd", Util::Param("TR_amd", 1)));
-    parameters.insert(Util::ParamMap::value_type("TR_btf", Util::Param("TR_btf", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_global_btf", Util::Param("TR_global_btf", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_global_btf_droptol", Util::Param("TR_global_btf_droptol", 1.0E-16)));
-    parameters.insert(Util::ParamMap::value_type("TR_global_btf_verbose", Util::Param("TR_global_btf_verbose", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_global_amd", Util::Param("TR_global_amd", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_global_amd_verbose", Util::Param("TR_global_amd_verbose", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_singleton_filter", Util::Param("TR_singleton_filter", 0)));
     parameters.insert(Util::ParamMap::value_type("adaptive_solve", Util::Param("adaptive_solve", 0)));
     parameters.insert(Util::ParamMap::value_type("use_aztec_precond", Util::Param("use_aztec_precond", 1)));
     parameters.insert(Util::ParamMap::value_type("use_ifpack_factory", Util::Param("use_ifpack_factory", 0)));
     parameters.insert(Util::ParamMap::value_type("ifpack_type", Util::Param("ifpack_type", "Amesos")));
     parameters.insert(Util::ParamMap::value_type("diag_perturb", Util::Param("diag_perturb", 0.0)));
-    parameters.insert(Util::ParamMap::value_type("TR_rcm", Util::Param("TR_rcm", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_scale", Util::Param("TR_scale", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_scale_left", Util::Param("TR_scale_left", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_scale_right", Util::Param("TR_scale_right", 0)));
-    parameters.insert(Util::ParamMap::value_type("TR_scale_exp", Util::Param("TR_scale_exp", 1.0)));
-    parameters.insert(Util::ParamMap::value_type("TR_scale_iter", Util::Param("TR_scale_iter", 0)));
     parameters.insert(Util::ParamMap::value_type("TYPE", Util::Param("TYPE", "DEFAULT")));
     parameters.insert(Util::ParamMap::value_type("PREC_TYPE", Util::Param("PREC_TYPE", "DEFAULT")));
     parameters.insert(Util::ParamMap::value_type("IR_SOLVER_TYPE", Util::Param("IR_SOLVER_TYPE", "DEFAULT")));

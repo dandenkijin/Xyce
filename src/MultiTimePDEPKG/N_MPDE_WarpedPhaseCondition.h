@@ -154,7 +154,7 @@ class N_MPDE_WarpedPhaseCondition
   void getPhaseConditionDerivative(
       Xyce::Linear::BlockVector* bX, 
       std::vector<double>& fastTimes,
-      std::vector<int>* colIndicesPtr,
+      std::vector<long long>* colIndicesPtr,
       std::vector<double>* coeffsPtr) const;
 
 private:

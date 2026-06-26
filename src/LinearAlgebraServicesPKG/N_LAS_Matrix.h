@@ -40,6 +40,7 @@
 #define Xyce_N_LAS_Matrix_h
 
 // ---------- Standard Includes ----------
+#include <iosfwd>
 
 // ----------   Xyce Includes   ----------
 
@@ -114,7 +115,7 @@ public:
   { this->add( A ); }
 
   // Put a set of values into a row
-  virtual bool putRow(int row, int length, const double * coeffs, const int * colIndices) = 0;
+  virtual bool putRow(long long row, int length, const double * coeffs, const long long * colIndices) = 0;
 
   // Replace a set of values into a row
   virtual void replaceLocalRow(int row, int length, double * coeffs, int * colIndices)
@@ -183,7 +184,7 @@ public:
   virtual int getLocalRowView(int lidRow, int& numEntries, double*& values, int*& indices) const = 0;
 
   // Get the non-zero values in a row
-  virtual void getRowCopy(int row, int length, int & numEntries, double * coeffs, int * colIndices) const = 0;
+  virtual void getRowCopy(long long row, int length, int & numEntries, double * coeffs, long long * colIndices) const = 0;
   virtual void getLocalRowCopy(int row, int length, int & numEntries, double * coeffs, int * colIndices) const = 0;
 
   virtual int getNumRows() const = 0;

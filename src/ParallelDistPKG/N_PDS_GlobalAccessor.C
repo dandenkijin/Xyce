@@ -48,17 +48,14 @@
 
 #include <N_PDS_GlobalAccessor.h>
 #include <N_PDS_Comm.h>
+#include <N_PDS_TpetraMPIComm.h>
 #include <N_UTL_FeatureTest.h>
 
-#include <N_PDS_EpetraHelpers.h> 
-
 #ifdef Xyce_PARALLEL_MPI
- #include <Epetra_MpiComm.h>
- #include <Epetra_MpiDistributor.h>
+ #include <Tpetra_Distributor.hpp>
+ #include <Teuchos_Array.hpp>
+ #include <Kokkos_Core.hpp>
 #endif
-
-#include <Epetra_SerialComm.h>
-#include <Epetra_SerialDistributor.h>
 
 using Xyce::DEBUG_PARALLEL;
 
@@ -85,8 +82,7 @@ GlobalAccessor::GlobalAccessor( const Communicator &comm )
     arraySendProcs_(0),
     sendBuf_(0),
     sendBufSize_(0),
-    distributor_(0),
-    petraComm_(Xyce::Parallel::getEpetraComm(&comm))
+    distributor_(0)
 {
 }
 
@@ -122,7 +118,7 @@ void GlobalAccessor::generateMigrationPlan()
 {
   numReceiveObjs_ = externGIDVector_.size();
 
-  std::map<int,int> sortMap;
+  std::map<long long,int> sortMap;
 
   // sort externGIDVector_ numerically by processor
   for( int i = 0; i < numReceiveObjs_; ++i )
@@ -130,7 +126,7 @@ void GlobalAccessor::generateMigrationPlan()
 
   int count = 0;
   int tmp;
-  for( std::map<int,int>::iterator it_iiM = sortMap.begin();
+  for( std::map<long long,int>::iterator it_iiM = sortMap.begin();
        it_iiM != sortMap.end(); ++it_iiM )
   {
     tmp = count;
@@ -152,11 +148,13 @@ void GlobalAccessor::generateMigrationPlan()
     delete [] recvBuf_;
   }
 
-  int loc, val1, val2;
+  int loc;
+  int val1;
+  int val2;
   for( int i = 0; i < numReceiveObjs_; ++i )
   {
-    val1 = externGIDVector_[i].first;
-    val2 = externGIDVector_[i].second;
+    val1 = static_cast<int>(externGIDVector_[i].first);
+    val2 = static_cast<int>(externGIDVector_[i].second);
     loc = sortMap[ val2 ];
     arrayReceiveGIDs_[ loc ] = val1;
     arrayReceiveProcs_[ loc ] = val2;
@@ -178,29 +176,33 @@ void GlobalAccessor::generateMigrationPlan()
 
   if( !distributor_ ) 
   {
-    if( pdsComm_.isSerial() )
-    {
-      distributor_ = new Epetra_SerialDistributor(
-                    *(dynamic_cast<const Epetra_SerialComm*>(petraComm_)));
-    }
-    else
-    {
-      distributor_ = new Epetra_MpiDistributor(
-                    *(dynamic_cast<const Epetra_MpiComm*>(petraComm_)));
-      // can only call CreateFromRecvs if we're parallel with more than one proc
-      distributor_->CreateFromRecvs( numReceiveObjs_, arrayReceiveGIDs_, arrayReceiveProcs_,
-	                         true, numSendObjs_, arraySendGIDs_, arraySendProcs_ );
+    // Create Tpetra::Distributor from the Teuchos communicator
+    const Xyce::Parallel::TpetraMPIComm& mpiComm = dynamic_cast<const Xyce::Parallel::TpetraMPIComm&>(pdsComm_);
+    distributor_ = new Tpetra::Distributor( Teuchos::rcpFromRef(mpiComm.teuchosComm()) );
+    // can only call createFromRecvs if we're parallel with more than one proc
+    Teuchos::ArrayView<const int> remoteIDsView(arrayReceiveGIDs_, numReceiveObjs_);
+    Teuchos::ArrayView<const int> remoteProcIDsView(arrayReceiveProcs_, numReceiveObjs_);
+    Teuchos::Array<int> exportIDs;
+    Teuchos::Array<int> exportProcIDs;
+    distributor_->createFromRecvs( remoteIDsView, remoteProcIDsView,
+                                   exportIDs, exportProcIDs );
+    numSendObjs_ = exportProcIDs.size();
+    arraySendGIDs_ = new int[numSendObjs_];
+    arraySendProcs_ = new int[numSendObjs_];
+    for (int i = 0; i < numSendObjs_; ++i) {
+      arraySendGIDs_[i] = exportIDs[i];
+      arraySendProcs_[i] = exportProcIDs[i];
     }
   }
 
   sendGIDVector_.resize( numSendObjs_ );
 
   for( int i = 0; i < numSendObjs_; ++i )
-    sendGIDVector_[i] = std::pair<int,int>( arraySendGIDs_[i],
-			arraySendProcs_[i] );
+    sendGIDVector_[i] = std::pair<long long,long long>(
+			static_cast<long long>(arraySendGIDs_[i]), static_cast<long long>(arraySendProcs_[i]) );
 
-  sendBufSize_ = numSendObjs_ * (sizeof(int)+sizeof(double));
-  recvBufSize_ = numReceiveObjs_ * (sizeof(int)+sizeof(double));
+  sendBufSize_ = numSendObjs_ * (sizeof(long long)+sizeof(double));
+  recvBufSize_ = numReceiveObjs_ * (sizeof(long long)+sizeof(double));
   sendBuf_ = new char[ sendBufSize_ ];
   recvBuf_ = new char[ recvBufSize_ ];
 
@@ -237,26 +239,30 @@ void GlobalAccessor::migrateMultiVector( Xyce::Linear::MultiVector * mVector )
 
 #ifdef Xyce_PARALLEL_MPI
   int pos = 0;
-  int idx;
+  long long idx;
   double val;
   for( int i = 0; i < numSendObjs_; ++i )
   {
-    val = mVector->getElementByGlobalIndex( sendGIDVector_[i].first );
-
     idx = sendGIDVector_[i].first;
+    val = mVector->getElementByGlobalIndex( idx );
+
     pdsComm_.pack( &idx, 1, sendBuf_, sendBufSize_, pos );
     pdsComm_.pack( &val, 1, sendBuf_, sendBufSize_, pos );
   }
 
-  distributor_->Do( sendBuf_, sizeof(int)+sizeof(double), recvBufSize_, recvBuf_ );
+  // Wrap char buffers in Kokkos views for Tpetra 17 doPostsAndWaits
+  size_t sendPacketSize = sizeof(long long) + sizeof(double);
+  Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> sendView(sendBuf_, sendBufSize_);
+  Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> recvView(recvBuf_, recvBufSize_);
+  distributor_->doPostsAndWaits( sendView, sendPacketSize, recvView );
 
   mVector->clearExternVectorMap();
 
   pos = 0;
   for( int i = 0; i < numReceiveObjs_; ++i )
   {
-    pdsComm_.unpack( recvBuf_, numReceiveObjs_*(sizeof(int)+sizeof(double)), pos, &idx, 1 );
-    pdsComm_.unpack( recvBuf_, numReceiveObjs_*(sizeof(int)+sizeof(double)), pos, &val, 1 );
+    pdsComm_.unpack( recvBuf_, numReceiveObjs_*(sizeof(long long)+sizeof(double)), pos, &idx, 1 );
+    pdsComm_.unpack( recvBuf_, numReceiveObjs_*(sizeof(long long)+sizeof(double)), pos, &val, 1 );
 
     mVector->addElementToExternVectorMap( idx, val );
   }
@@ -272,13 +278,13 @@ void GlobalAccessor::migrateMultiVector( Xyce::Linear::MultiVector * mVector )
 // Creator       : Robert Hoekstra, SNL, Parallel Computational Sciences
 // Creation Date : 06/07/00
 //-----------------------------------------------------------------------------
-void GlobalAccessor::migrateIntArray( std::map<int,int> & sendMap,
-	std::map<int,int> & recvMap )
+void GlobalAccessor::migrateIntArray( std::map<long long,int> & sendMap,
+	std::map<long long,int> & recvMap )
 {
 
 #ifdef Xyce_PARALLEL_MPI
 
-  std::map<int,int>::iterator it_i2M, end_i2M;
+  std::map<long long,int>::iterator it_i2M, end_i2M;
 
   if (DEBUG_PARALLEL)
   {
@@ -291,7 +297,7 @@ void GlobalAccessor::migrateIntArray( std::map<int,int> & sendMap,
   }
 
   int pos = 0;
-  int idx;
+  long long idx;
   int val;
   for( int i = 0; i < numSendObjs_; ++i )
   {
@@ -302,19 +308,21 @@ void GlobalAccessor::migrateIntArray( std::map<int,int> & sendMap,
       std::cout << "send values: " << sendGIDVector_[i].first
                 << " " << val << std::endl;
 
-    pdsComm_.pack( &idx, 1, sendBuf_, 2 * numSendObjs_ * sizeof( int ), pos );
-    pdsComm_.pack( &val, 1, sendBuf_, 2 * numSendObjs_ * sizeof( int ), pos );
+    pdsComm_.pack( &idx, 1, sendBuf_, 2 * numSendObjs_ * sizeof( long long ), pos );
+    pdsComm_.pack( &val, 1, sendBuf_, 2 * numSendObjs_ * sizeof( long long ), pos );
   }
 
-  distributor_->Do( sendBuf_, 2*sizeof(int), recvBufSize_, recvBuf_ );
+  Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> sendView(sendBuf_, (size_t)(2*numSendObjs_*sizeof(long long)));
+  Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> recvView(recvBuf_, recvBufSize_);
+  distributor_->doPostsAndWaits( sendView, size_t(2*sizeof(long long)), recvView );
 
   recvMap.clear();
 
   pos = 0;
   for( int i = 0; i < numReceiveObjs_; ++i )
   {
-    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( int ), pos, &idx, 1 );
-    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( int ), pos, &val, 1 );
+    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( long long ), pos, &idx, 1 );
+    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( long long ), pos, &val, 1 );
 
     recvMap[ idx ] = val;
   }
@@ -339,13 +347,13 @@ void GlobalAccessor::migrateIntArray( std::map<int,int> & sendMap,
 // Creator       : Robert Hoekstra, SNL, Parallel Computational Sciences
 // Creation Date : 02/26/01
 //-----------------------------------------------------------------------------
-void GlobalAccessor::migrateIntVecs( std::map< int,std::vector<int> > & sendMap,
-	std::map< int,std::vector<int> > & recvMap )
+void GlobalAccessor::migrateIntVecs( std::map< long long,std::vector<int> > & sendMap,
+	std::map< long long,std::vector<int> > & recvMap )
 {
 
 #ifdef Xyce_PARALLEL_MPI
 
-  std::map< int,std::vector<int> >::iterator it_i2M, end_i2M;
+  std::map< long long,std::vector<int> >::iterator it_i2M, end_i2M;
 
   int maxSize = 0;
   int maxGlobalSize;
@@ -362,28 +370,31 @@ void GlobalAccessor::migrateIntVecs( std::map< int,std::vector<int> > & sendMap,
   maxGlobalSize = tmpVar2;
 
   int pos = 0;
-  int idx, val;
+  long long idx;
+  int val;
 
-  std::map<int,int> recvSizeMap;
+  std::map<long long,int> recvSizeMap;
 
   for( int i = 0; i < numSendObjs_; ++i )
   {
     idx = sendGIDVector_[i].first;
     val = sendMap[ idx ].size();
 
-    pdsComm_.pack( &idx, 1, sendBuf_, 2 * numSendObjs_ * sizeof( int ), pos );
-    pdsComm_.pack( &val, 1, sendBuf_, 2 * numSendObjs_ * sizeof( int ), pos );
+    pdsComm_.pack( &idx, 1, sendBuf_, 2 * numSendObjs_ * sizeof( long long ), pos );
+    pdsComm_.pack( &val, 1, sendBuf_, 2 * numSendObjs_ * sizeof( long long ), pos );
   }
 
-  distributor_->Do( sendBuf_, 2*sizeof(int), recvBufSize_, recvBuf_ );
+  Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> sendView2(sendBuf_, (size_t)(2*numSendObjs_*sizeof(long long)));
+  Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> recvView2(recvBuf_, recvBufSize_);
+  distributor_->doPostsAndWaits( sendView2, size_t(2*sizeof(long long)), recvView2 );
 
   recvSizeMap.clear();
 
   pos = 0;
   for( int i = 0; i < numReceiveObjs_; ++i )
   {
-    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( int ), pos, &idx, 1 );
-    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( int ), pos, &val, 1 );
+    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( long long ), pos, &idx, 1 );
+    pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( long long ), pos, &val, 1 );
 
     recvSizeMap[ idx ] = val;
     recvMap[ idx ] = std::vector<int>(val,0);
@@ -400,17 +411,19 @@ void GlobalAccessor::migrateIntVecs( std::map< int,std::vector<int> > & sendMap,
       if( loc < sendMap[ idx ].size() )
         val = (sendMap[ idx ])[loc];
 
-      pdsComm_.pack( &idx, 1, sendBuf_, 2 * numSendObjs_ * sizeof( int ), pos );
-      pdsComm_.pack( &val, 1, sendBuf_, 2 * numSendObjs_ * sizeof( int ), pos );
+      pdsComm_.pack( &idx, 1, sendBuf_, 2 * numSendObjs_ * sizeof( long long ), pos );
+      pdsComm_.pack( &val, 1, sendBuf_, 2 * numSendObjs_ * sizeof( long long ), pos );
     }
 
-    distributor_->Do( sendBuf_, 2*sizeof(int), recvBufSize_, recvBuf_ );
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> sendView3(sendBuf_, (size_t)(2*numSendObjs_*sizeof(long long)));
+    Kokkos::View<char*, Kokkos::LayoutLeft, Kokkos::HostSpace> recvView3(recvBuf_, recvBufSize_);
+    distributor_->doPostsAndWaits( sendView3, size_t(2*sizeof(long long)), recvView3 );
 
     pos = 0;
     for( int i = 0; i < numReceiveObjs_; ++i )
     {
-      pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( int ), pos, &idx, 1 );
-      pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( int ), pos, &val, 1 );
+      pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( long long ), pos, &idx, 1 );
+      pdsComm_.unpack( recvBuf_, 2 * numReceiveObjs_ * sizeof( long long ), pos, &val, 1 );
 
       if( loc < recvMap[ idx ].size() ) (recvMap[ idx ])[ loc ] = val;
     }

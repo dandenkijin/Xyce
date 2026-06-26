@@ -50,25 +50,23 @@
 #include <N_LAS_Solver.h>
 #include <N_LAS_Problem.h>
 #include <N_LAS_FilteredMatrix.h>
-#include <N_LAS_TransformTool.h>
-#include <N_LAS_EpetraVector.h>
-#include <N_LAS_EpetraHelpers.h>
+#include <N_LAS_TpetraVector.h>
+#include <N_LAS_TpetraHelpers.h>
+#include <N_LAS_TpetraImporter.h>
+#include <N_LAS_TpetraProblem.h>
 #include <N_UTL_FeatureTest.h>
 #include <N_UTL_OptionBlock.h>
 #include <N_UTL_Timer.h>
 #include <N_UTL_AssemblyTypes.h>
 #include <N_PDS_Comm.h>
-#include <N_PDS_EpetraParMap.h>
+#include <N_PDS_TpetraParMap.h>
 
-#include <Epetra_MultiVector.h>
-#include <Epetra_Vector.h>
-#include <Epetra_CrsMatrix.h>
-#include <Epetra_Import.h>
-#include <Epetra_Util.h>
-#include <Epetra_Comm.h>
+
 
 #include <Teuchos_Utils.hpp>
 #include <Teuchos_BLAS.hpp>
+#include <Tpetra_Map.hpp>
+#include <Tpetra_Import.hpp>
 
 #include <set>
 #include <utility>
@@ -711,11 +709,13 @@ void HBDirectSolver::createBlockStructures()
   // Create serial objects for parallel
   if (numProcs > 1)
   {
-    Teuchos::RCP<Parallel::EpetraParMap> e_solnMap = Teuchos::rcp_dynamic_cast<Parallel::EpetraParMap>(hbBuilderPtr_->getSolutionMap());
-    serialMap_ = Teuchos::rcp( new Epetra_Map( Epetra_Util::Create_Root_Map( *(e_solnMap->petraMap()), 0 ) ) );
-    serialImporter_ = Teuchos::rcp( new Epetra_Import( *serialMap_, *(e_solnMap->petraMap()) ) );
-    serialX_ = Teuchos::rcp( new Epetra_Vector( *serialMap_ ) );
-    serialB_ = Teuchos::rcp( new Epetra_Vector( *serialMap_ ) );
+    Teuchos::RCP<Parallel::TpetraParMap> e_solnMap = Teuchos::rcp_dynamic_cast<Parallel::TpetraParMap>(hbBuilderPtr_->getSolutionMap());
+    serialMap_ = Teuchos::rcp( new TpetraMap( *(e_solnMap->tpetraMap()) ) );
+    const Parallel::Communicator & comm = *builder_.getPDSComm();
+    Teuchos::RCP<Parallel::TpetraParMap> serialParMap( new Parallel::TpetraParMap( serialMap_, comm ) );
+    serialImporter_ = Teuchos::rcp( new TpetraImporter( *serialParMap, *e_solnMap ) );
+    serialX_ = Teuchos::rcp( builder_.createVector() );
+    serialB_ = Teuchos::rcp( builder_.createVector() );
   }
 
 }
@@ -1621,7 +1621,7 @@ void HBDirectSolver::formHBJacobian()
   // form frequency-domain RHS vector
   MultiVector* B = lasProblem_.getRHS();
   int numVectors = B->numVectors();
-  EpetraVectorAccess* e_B = dynamic_cast<EpetraVectorAccess *>( B );
+  TpetraVectorAccess* e_B = dynamic_cast<TpetraVectorAccess *>( B );
 
   for (int j=0; j<numVectors; j++)
   {
@@ -1629,8 +1629,8 @@ void HBDirectSolver::formHBJacobian()
 
     if (numProcs > 1)
     {
-      serialB_->Import( *((e_B->epetraObj())( j )), *serialImporter_, Insert );
-      B_j = Teuchos::rcp( new EpetraVector( &*serialB_, *serialMap_, false ) );
+      serialB_->vectorImport( B->getNonConstVectorView(j), serialImporter_.get() );
+      B_j = Teuchos::rcp( serialB_->getNonConstVectorView( j ) );
     }
     else
     {
@@ -1732,7 +1732,7 @@ int HBDirectSolver::solve()
   // Determine number of time-domain variables.
   MultiVector* X = lasProblem_.getLHS();
   MultiVector* B = lasProblem_.getRHS();
-  EpetraVectorAccess* e_X = dynamic_cast<EpetraVectorAccess *>( X );
+  TpetraVectorAccess* e_X = dynamic_cast<TpetraVectorAccess *>( X );
 
   // Initialize solution vector X.
   X->putScalar( 0.0 );
@@ -1747,7 +1747,7 @@ int HBDirectSolver::solve()
 
     if (numProcs > 1)
     {
-      X_j = Teuchos::rcp( new EpetraVector( &*serialX_, *serialMap_, false ) ); 
+      X_j = Teuchos::rcp( serialX_->getNonConstVectorView( j ) ); 
     }
     else
     {
@@ -1885,7 +1885,8 @@ int HBDirectSolver::solve()
 
     if (numProcs > 1)
     {
-      (e_X->epetraObj())( j )->Export( *serialX_, *serialImporter_, Add );
+      lasProblem_.getLHS()->getNonConstVectorView(j)->vectorImport(
+        static_cast<const Linear::MultiVector*>(X_j.get()), serialImporter_.get() );
     }
   }
 

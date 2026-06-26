@@ -54,12 +54,8 @@
 
 #include <N_ERH_ErrorMgr.h>
 
-#include <Epetra_LinearProblem.h>
-#include <Epetra_CrsMatrix.h>
-
-#include <N_LAS_EpetraProblem.h>
-#include <N_LAS_EpetraHelpers.h>
-#include <N_LAS_TransformTool.h>
+#include <N_LAS_TpetraProblem.h>
+#include <N_LAS_TpetraHelpers.h>
 #include <N_LAS_Problem.h>
 #include <N_LAS_Matrix.h>
 #include <N_LAS_MultiVector.h>
@@ -100,7 +96,7 @@ ShyLUSolver::ShyLUSolver( Problem & problem,
   diagFactorDefault_(0.05),
   outerSolverDefault_("Belos"),
   separatorTypeDefault_("Wide"),
-  schurSolverDefault_("AztecOO-Exact"),  // "AztecOO-Inexact", "Amesos", "Guided Probing"
+  schurSolverDefault_("Amesos2"),  // "Amesos2", "KLU2", "Basker", "Guided Probing"
   schurApproxTypeDefault_("Threshold"),
   outputLS_(0),
   outputBaseLS_(0),
@@ -108,8 +104,7 @@ ShyLUSolver::ShyLUSolver( Problem & problem,
   linearResidual_(1.0),
   tProblem_(0)
 {
-  EpetraProblem& eprob = dynamic_cast<EpetraProblem&>(lasProblem_);
-  problem_ = &(eprob.epetraObj());
+  problem_ = &dynamic_cast<TpetraProblem&>(lasProblem_);
 
   options_ = Teuchos::rcp( new Util::OptionBlock( options ) );
   timer_ = Teuchos::rcp( new Util::Timer() );
@@ -152,15 +147,15 @@ bool ShyLUSolver::setDefaultOptions()
 //-----------------------------------------------------------------------------
 bool ShyLUSolver::setOptions(const Util::OptionBlock& OB)
 {
-  shyluParams_->set("Symmetry", symmetry_); 
-  shyluParams_->set("Inner Solver MaxIters", innerMaxIter_); 
+  shyluParams_->set("Symmetry", symmetry_);
+  shyluParams_->set("Inner Solver MaxIters", innerMaxIter_);
   shyluParams_->set("Inner Solver Tolerance", innerTol_);
   shyluParams_->set("Relative Threshold", relThresh_);
-  shyluParams_->set("Diagonal Factor", diagFactor_); 
-  shyluParams_->set("Outer Solver Library", outerSolver_); 
-  shyluParams_->set("Separator Type", separatorType_); 
-  shyluParams_->set("Schur Approximation Method", schurApproxType_); 
-  shyluParams_->set("Schur Complement Solver", schurSolver_); 
+  shyluParams_->set("Diagonal Factor", diagFactor_);
+  shyluParams_->set("Outer Solver Library", outerSolver_);
+  shyluParams_->set("Separator Type", separatorType_);
+  shyluParams_->set("Schur Approximation Method", schurApproxType_);
+  shyluParams_->set("Schur Complement Solver", schurSolver_);
   //shyluParams_->set("Schur Recompute Iteration", 5);
 
   std::list<Util::Param>::const_iterator it_tpL = OB.begin();
@@ -169,17 +164,17 @@ bool ShyLUSolver::setOptions(const Util::OptionBlock& OB)
   {
     setParam( *it_tpL );
   }
-  
+
   // store for restart of solver_
   if( &OB != &*options_ )
   {
     options_ = Teuchos::rcp( new Util::OptionBlock(OB) );
   }
 
-  if (!lasProblem_.matrixFree()) 
+  if (!lasProblem_.matrixFree())
   {
     // create the transformation object if needed.
-    if( Teuchos::is_null(transform_) ) transform_ = TransformTool()( OB );
+    if( Teuchos::is_null(transform_) ) transform_ = Teuchos::null;
   }
 
   return true;
@@ -229,9 +224,9 @@ bool ShyLUSolver::getInfo( Util::Param & param )
     param.setVal( (int)numLinearIters_ );
   else if( param.tag() == "AZ_tol" )
     param.setVal( innerTol_ );
-  else 
+  else
     return false;
-  
+
   return true;
 }
 
@@ -275,7 +270,7 @@ int ShyLUSolver::doSolve( bool reuse_factors, bool transpose )
 {
   if ( transpose ) {
     // Inform user that a nontrivial matrix was found and linear solve has failed.
-    Report::UserError0() << 
+    Report::UserError0() <<
       "ShyLU linear solver does not support transpose solves at this time.";
   }
 
@@ -287,9 +282,9 @@ int ShyLUSolver::doSolve( bool reuse_factors, bool transpose )
   if (VERBOSE_LINEAR)
     time1 = timer_->wallTime();
 
-  // The Epetra_LinearProblem, prob, is the linear system being solved.
+  // The TpetraProblem, prob, is the linear system being solved.
   // It will point to either the original linear system or transformed system.
-  Epetra_LinearProblem * prob = problem_;
+  TpetraProblem * prob = problem_;
 
   if( !Teuchos::is_null(transform_) )
   {
@@ -311,29 +306,32 @@ int ShyLUSolver::doSolve( bool reuse_factors, bool transpose )
       Xyce::Report::DevelFatal0().in("ShyLUSolver::solve()") << "cannot work on matrix-free linear systems!";
     }
 
-    Epetra_CrsMatrix * epetraA = dynamic_cast<Epetra_CrsMatrix*>(prob->GetMatrix());
-    solver_ = Teuchos::rcp( new Ifpack_ShyLU( epetraA ) );
-
-    // Set the parameters
-    IFPACK_CHK_ERR(solver_->SetParameters(*shyluParams_));
-
-    // Compute symbolic factorization stage of preconditioner.
-    IFPACK_CHK_ERR(solver_->Initialize());
+    // Extract Tpetra::CrsMatrix directly from TpetraProblem instead of
+    // dynamic_cast from Tpetra::Operator*, which is unreliable with
+    // virtual inheritance.
+    Teuchos::RCP<TpetraCrsMatrix> tpetraCrsMatrix =
+      Teuchos::rcp_const_cast<TpetraCrsMatrix>(
+        Teuchos::rcpFromRef(prob->tpetraCrsMatrixObj()));
+    solver_ = Amesos2::create<TpetraCrsMatrix, TpetraMultiVector>( "ShyLUBasker",
+                                                                tpetraCrsMatrix );
 
     if (VERBOSE_LINEAR)
     {
       time1 = timer_->wallTime();
-      Xyce::dout() << "ShyLU Initialize Time: " << (time1 - time2) << std::endl;
+      Xyce::dout() << "ShyLU (Amesos2) Symbolic Factorization Time: " << (time1 - time2) << std::endl;
     }
-    
+
+    // Perform symbolic factorization
+    solver_->symbolicFactorization();
+
   }
-      
+
   // Output the linear system to a Matrix Market file every outputLS_ calls if outputLS_ > 0
   static int file_number = 1, base_file_number = 1;
   if (outputLS_ && !lasProblem_.matrixFree()) {
     if (!(file_number % outputLS_)) {
       if (!reuse_factors) {
-        Xyce::Linear::writeToFile( *prob, "Transformed", file_number, (file_number == 1) );
+        Xyce::Linear::writeToFile( prob->tpetraObj(), "Transformed", file_number, (file_number == 1) );
       }
     }
     file_number++;
@@ -341,7 +339,7 @@ int ShyLUSolver::doSolve( bool reuse_factors, bool transpose )
   if (outputBaseLS_ && !lasProblem_.matrixFree()) {
     if (!(base_file_number % outputBaseLS_)) {
       if (!reuse_factors) {
-        Xyce::Linear::writeToFile( *problem_, "Base", base_file_number, (base_file_number == 1) );
+        Xyce::Linear::writeToFile( problem_->tpetraObj(), "Base", base_file_number, (base_file_number == 1) );
       }
     }
     base_file_number++;
@@ -350,21 +348,18 @@ int ShyLUSolver::doSolve( bool reuse_factors, bool transpose )
   if (VERBOSE_LINEAR)
     time1 = timer_->wallTime();
 
-  // Compute the preconditioner
-  IFPACK_CHK_ERR(solver_->Compute());
- 
+  // Perform numeric factorization
+  solver_->numericFactorization();
+
   if (VERBOSE_LINEAR)
-  { 
+  {
     time2 = timer_->wallTime();
-    Xyce::dout() << "ShyLU Compute Time: " << (time2 - time1) << std::endl;
+    Xyce::dout() << "ShyLU (Amesos2) Numeric Factorization Time: " << (time2 - time1) << std::endl;
   }
 
   // Solve the linear system
-  int solveRet = solver_->ApplyInverse( *prob->GetRHS(), *problem_->GetLHS() );
+  solver_->solve( prob->getLHS(), prob->getRHS() );
 
-  if (solveRet)
-    Xyce::Report::DevelFatal0().in("ShyLUSolver::solve()") << "ShyLU solver could not be applied!";
-  
   //numLinearIters_ = solver_->getNumIters();
 
   if (VERBOSE_LINEAR)
@@ -375,17 +370,20 @@ int ShyLUSolver::doSolve( bool reuse_factors, bool transpose )
 
   if (DEBUG_LINEAR)
   {
-    Epetra_MultiVector* b = prob->GetRHS();
-    int numrhs = b->NumVectors();
+    MultiVector* b = prob->getRHS();
+    MultiVector* x = prob->getLHS();
+    int numrhs = b->numVectors();
     std::vector<double> actual_resids( numrhs ), rhs_norm( numrhs );
-    Epetra_MultiVector resid( b->Map(), numrhs );
-    prob->GetOperator()->Apply( *(prob->GetLHS()), resid );
-    resid.Update( -1.0, *b, 1.0 );
-    resid.Norm2( &actual_resids[0] );
-    b->Norm2( &rhs_norm[0] );
+    // Compute residual: r = A*x - b
+    MultiVector* r = b->cloneCopy();
+    prob->getOp()->apply( *x, *r );
+    r->update( -1.0, *b, 1.0 );
+    r->lpNorm(2, &actual_resids[0]);
+    b->lpNorm(2, &rhs_norm[0]);
     for (int i=0; i<numrhs; i++ ) {
       Xyce::lout() << "Problem " << i << " : \t" <<(actual_resids[i]/rhs_norm[i]) << std::endl;
     }
+    delete r;
   }
 
   if( !Teuchos::is_null(transform_) ) transform_->rvs();

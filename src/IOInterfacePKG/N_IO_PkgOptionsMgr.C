@@ -345,9 +345,9 @@ bool extractOptionsData(
       if ( optionName != "OUTPUT" && optionName != "RESTART" )
       {
         // this error occurs if <name>=<val> syntax is mis-formatted.  Examples include:
-        //   .OPTIONS LINSOL=KSPARSE
-        //   .OPTIONS LINSOL =KSPARSE
-        //   .OPTIONS LINSOL type KSPARE
+        //   .OPTIONS LINSOL=BELOS
+        //   .OPTIONS LINSOL =BELOS
+        //   .OPTIONS LINSOL type BELOS
         Report::UserError0().at(netlist_filename, parsed_line[i].lineNumber_) 
           << "Misformatted or incorrect <name>=<val> syntax in .OPTIONS " << optionName;
         return false;

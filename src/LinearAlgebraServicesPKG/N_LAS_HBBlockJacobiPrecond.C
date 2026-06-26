@@ -46,7 +46,7 @@
 
 
 #include <N_LAS_HBBlockJacobiPrecond.h>
-#include <N_LAS_HBBlockJacobiEpetraOperator.h>
+#include <N_LAS_HBBlockJacobiTpetraOperator.h>
 #include <N_LAS_HBBuilder.h>
 #include <N_LOA_HBLoader.h>
 #include <N_MPDE_State.h>
@@ -61,7 +61,6 @@
 #include <N_LAS_Builder.h>
 #include <N_LAS_System.h>
 #include <N_LAS_SystemHelpers.h>
-#include <N_LAS_EpetraHelpers.h>
 #include <N_LOA_Loader.h>
 
 #include <N_UTL_Timer.h>
@@ -70,20 +69,28 @@
 
 #include <N_ERH_ErrorMgr.h>
 
-#include <N_PDS_EpetraParMap.h>
+#include <N_PDS_TpetraParMap.h>
+#include <N_PDS_TpetraMPIComm.h>
+#include <N_PDS_TpetraSerialComm.h>
 #include <N_PDS_Comm.h>
 
 #include <Teuchos_RCP.hpp>
-#include <Epetra_LinearProblem.h>
-#include <Epetra_CrsMatrix.h>
-#include <Epetra_MultiVector.h>
-#include <Epetra_Import.h>
-#include <Epetra_Util.h>
-#include <Epetra_Comm.h>
-#include <Amesos.h>
+#include <Teuchos_ParameterList.hpp>
+#include <Kokkos_Core.hpp>
+#include <Tpetra_Map.hpp>
+#include <Tpetra_CrsGraph.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Import.hpp>
+#include <Tpetra_Export.hpp>
+#include <Tpetra_Operator.hpp>
+#include <Amesos2.hpp>
+#include <Amesos2_Solver.hpp>
+#include <Amesos2_Factory.hpp>
 
 #ifdef Xyce_PARALLEL_MPI
-#include <Epetra_MpiComm.h>
+#include <Teuchos_DefaultMpiComm.hpp>
+#include <Teuchos_DefaultSerialComm.hpp>
 #include <mpi.h>
 #endif
 
@@ -92,6 +99,19 @@ using Teuchos::rcp;
 
 namespace Xyce {
 namespace Linear {
+
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraMap = Tpetra::Map<LO,GO,Node>;
+using TpetraImport = Tpetra::Import<LO,GO,Node>;
+using TpetraExport = Tpetra::Export<LO,GO,Node>;
+using TpetraCrsGraph = Tpetra::CrsGraph<LO,GO,Node>;
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar,LO,GO,Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar,LO,GO,Node>;
+using TpetraOperator = Tpetra::Operator<Scalar,LO,GO,Node>;
 
 //-----------------------------------------------------------------------------
 // Function      : HBBlockJacobiPrecond::HBBlockJacobiPrecond
@@ -191,30 +211,42 @@ bool HBBlockJacobiPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
   //           using real equivalent form K_1 = [G_bar -i*omega*C_bar; i*omega*C_bar G_bar]
 
   // Generate the new real equivalent graph
-  RCP<Parallel::ParMap> origMap = builder_.getSolutionMap(); 
+  RCP<Parallel::ParMap> origMap = builder_.getSolutionMap();
   const Xyce::Parallel::Communicator& comm = origMap->pdsComm();
   int origLocalRows = origMap->numLocalEntities();
   int origGlobalRows = origMap->numGlobalEntities();
   int refRows = 2*origLocalRows;
-  std::vector<int> rowIdxs( refRows );
-  RCP<Parallel::EpetraParMap> e_origMap = Teuchos::rcp_dynamic_cast<Parallel::EpetraParMap>(origMap);
-  int * origIdxs = e_origMap->petraMap()->MyGlobalElements();
+  std::vector<GO> rowIdxs( refRows );
+  RCP<Parallel::TpetraParMap> t_origMap = Teuchos::rcp_dynamic_cast<Parallel::TpetraParMap>(origMap);
+  // Copy GIDs from the source map — Tpetra 17 removed getGlobalElements() with no args
+  Teuchos::RCP<const TpetraMap> tpetraMapConst = t_origMap->tpetraMap();
+  LO numLocal = tpetraMapConst->getLocalNumElements();
+  std::vector<LO> localIdxs(numLocal);
+  for (LO i = 0; i < numLocal; ++i) localIdxs[i] = i;
+  std::vector<GO> origGIDs(numLocal);
+  tpetraMapConst->getGlobalElements(localIdxs.data(), numLocal, origGIDs.data());
+  Teuchos::ArrayView<const GO> origIdxs(origGIDs.data(), numLocal);
   for (int i=0; i<origLocalRows; ++i)
   {
     rowIdxs[i] = origIdxs[i];
     rowIdxs[origLocalRows+i] = origIdxs[i] + origGlobalRows;
   }
-  epetraMap_ = rcp(new Epetra_Map( -1, refRows, rowIdxs.data(), 0, e_origMap->petraMap()->Comm() ) );
+  // Get the Teuchos comm from the TpetraParMap's pdsComm (which is TpetraMPIComm or TpetraSerialComm)
+  const Xyce::Parallel::Communicator& pdsComm = t_origMap->pdsComm();
+  // Get the Teuchos comm from the base class
+  const Teuchos::Comm<int>& teuchosCommRef = pdsComm.teuchosComm();
+  Teuchos::RCP<const Teuchos::Comm<int>> teuchosCommRcp = Teuchos::rcpFromRef(teuchosCommRef);
+  tpetraMap_ = rcp(new TpetraMap( (GO)refRows, rowIdxs.data(), (LO)rowIdxs.size(), (GO)0, teuchosCommRcp ));
 
   // Count up the number of nonzero entries for the 2x2 block matrix.
-  std::vector<int> refNNZs(refRows);
+  std::vector<size_t> refNNZs(refRows);
   maxRefNNZs_ = 0;
   for ( int i=0; i<origLocalRows; ++i ) {
     refNNZs[i] = appdQdx->getLocalRowLength(i) + appdFdx->getLocalRowLength(i);
     refNNZs[origLocalRows+i] = refNNZs[i];
-    if (refNNZs[i] > maxRefNNZs_) maxRefNNZs_ = refNNZs[i];
+    if ((int)refNNZs[i] > maxRefNNZs_) maxRefNNZs_ = (int)refNNZs[i];
   }
-  epetraGraph_ = rcp(new Epetra_CrsGraph( Copy, *epetraMap_, refNNZs.data(), true ));
+  tpetraGraph_ = rcp(new TpetraCrsGraph( tpetraMap_, refNNZs ));
 
   // Communicate the maximum number of nonzeros for all processors.
   int tmpMaxNNZs = maxRefNNZs_;
@@ -223,30 +255,35 @@ bool HBBlockJacobiPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
   // Put together the indices for each row and insert them into the graph.
   int tmpNNZs=0, tmpNNZs2=0;
   std::vector<double> tmpCoeffs(maxRefNNZs_);
-  std::vector<int> refIdxs(maxRefNNZs_), refIdxs2(maxRefNNZs_);
+  std::vector<GO> refIdxs(maxRefNNZs_);
+  std::vector<GO> refIdxs2(maxRefNNZs_);
+  Teuchos::Array<GO> goIdxs;
 
    for ( int i=0; i<origLocalRows; ++i ) {
 
     // Get the indices for the first block of the matrix (G_bar)
-     appdFdx->getRowCopy( rowIdxs[i], maxRefNNZs_, tmpNNZs, tmpCoeffs.data(), refIdxs.data() );
+     appdFdx->getRowCopy( (long long)rowIdxs[i], maxRefNNZs_, tmpNNZs, tmpCoeffs.data(), refIdxs.data() );
 
     // Get the indices for the third block of the matrix (C_bar)
-     appdQdx->getRowCopy( rowIdxs[i], maxRefNNZs_, tmpNNZs2, tmpCoeffs.data(), refIdxs2.data() );
+     appdQdx->getRowCopy( (long long)rowIdxs[i], maxRefNNZs_, tmpNNZs2, tmpCoeffs.data(), refIdxs2.data() );
 
     // Insert the indices for the third block into refIdxs, as they are the indices of the second block
     for (int j=0; j<tmpNNZs2; ++j) {
       refIdxs[tmpNNZs+j] = refIdxs2[j]+origGlobalRows;
     }
-    epetraGraph_->InsertGlobalIndices( rowIdxs[i], refNNZs[i], refIdxs.data() );
+    goIdxs.resize(refNNZs[i]);
+    for (int j=0; j<refNNZs[i]; ++j) goIdxs[j] = (GO)refIdxs[j];
+    tpetraGraph_->insertGlobalIndices( rowIdxs[i], goIdxs );
 
     // Insert the indices for the first block into refIdxs2, as they are the indices of the fourth block
     for (int j=0; j<tmpNNZs; ++j) {
       refIdxs2[tmpNNZs2+j] = refIdxs[j]+origGlobalRows;
     }
-    epetraGraph_->InsertGlobalIndices( rowIdxs[origLocalRows+i], refNNZs[origLocalRows+i], refIdxs2.data() );
+    goIdxs.resize(refNNZs[origLocalRows+i]);
+    for (int j=0; j<refNNZs[origLocalRows+i]; ++j) goIdxs[j] = (GO)refIdxs2[j];
+    tpetraGraph_->insertGlobalIndices( rowIdxs[origLocalRows+i], goIdxs );
   }
-  epetraGraph_->FillComplete();
-  epetraGraph_->OptimizeStorage();
+  tpetraGraph_->fillComplete();
 
   int numProcs = comm.numProc();
   int myPID = comm.procID();
@@ -260,7 +297,7 @@ bool HBBlockJacobiPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
   {
     // Create the serial maps for all processors.
     // NOTE:  Yes, there must be as many maps/importers/graphs as processors.
-    serialEpetraMap_.resize( numProcs );
+    serialTpetraMap_.resize( numProcs );
     serialImporter_.resize( numProcs );
     serialGraph_.resize( numProcs );
 
@@ -286,49 +323,65 @@ bool HBBlockJacobiPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
 
     for (int proc = 0; proc < numProcs; ++proc )
     {
-      serialEpetraMap_[proc] = Teuchos::rcp( new Epetra_Map( Epetra_Util::Create_Root_Map( *epetraMap_, proc ) ) );
-      serialImporter_[proc] = Teuchos::rcp( new Epetra_Import( *serialEpetraMap_[proc], *epetraMap_ ) ); 
-      serialGraph_[proc] = Teuchos::rcp( new Epetra_CrsGraph( Copy, *serialEpetraMap_[proc], 0 ) );
-      serialGraph_[proc]->Import( *epetraGraph_, *serialImporter_[proc], Insert );
-      serialGraph_[proc]->FillComplete(); 
-      serialGraph_[proc]->OptimizeStorage(); 
+      // Create a serial map for each processor by gathering all GIDs to that processor
+      GO numGlobal = tpetraMap_->getGlobalNumElements();
+      std::vector<GO> allGIDs(numGlobal);
+      for (LO i=0; i<(LO)numGlobal; ++i)
+        allGIDs[i] = tpetraMap_->getGlobalElement(i);
+
+      // Split GIDs evenly across processors
+      int nOverP = numGlobal / numProcs;
+      int remainder = numGlobal % numProcs;
+      GO startIdx = 0;
+      for (int p = 0; p < proc; ++p) startIdx += nOverP + (p < remainder ? 1 : 0);
+      GO endIdx = startIdx + nOverP + (proc < remainder ? 1 : 0);
+      std::vector<GO> procGIDs(allGIDs.begin()+startIdx, allGIDs.begin()+endIdx);
+
+      serialTpetraMap_[proc] = Teuchos::rcp( new TpetraMap( (GO)procGIDs.size(), procGIDs.data(), (LO)procGIDs.size(), (GO)0, tpetraMap_->getComm() ) );
+      serialImporter_[proc] = Teuchos::rcp( new TpetraImport( serialTpetraMap_[proc], tpetraMap_ ) );
+      serialGraph_[proc] = Teuchos::rcp( new TpetraCrsGraph( serialTpetraMap_[proc], (size_t)0 ) );
+      serialGraph_[proc]->doImport( *tpetraGraph_, *serialImporter_[proc], Tpetra::INSERT );
+      serialGraph_[proc]->fillComplete();
     }
 
     // Get the GID list from the serial map, so the split map has the same order of GIDs in parallel.
-    int numAll = serialEpetraMap_[myPID]->NumGlobalElements();
+    int numAll = serialTpetraMap_[myPID]->getGlobalNumElements();
     gidList_.resize( numAll );
     for (int i=0; i<numAll; i++)
     {
-      gidList_[i] = serialEpetraMap_[myPID]->GID(i);
+      gidList_[i] = serialTpetraMap_[myPID]->getGlobalElement(i);
     }
 
     // Now split the communicator so that each processor solves their own linear systems.
 #ifdef Xyce_PARALLEL_MPI
     MPI_Comm splitComm;
-    Epetra_MpiComm mpiComm( dynamic_cast<Epetra_MpiComm &>( const_cast<Epetra_Comm &>( epetraMap_->Comm() ) ) );
-    MPI_Comm_split( mpiComm.GetMpiComm(), myPID, myPID, &splitComm); 
+    Teuchos::RCP<const Teuchos::MpiComm<int>> mpiComm =
+      Teuchos::rcp_dynamic_cast<const Teuchos::MpiComm<int>>( tpetraMap_->getComm() );
+    MPI_Comm rawMpiComm = *(mpiComm->getRawMpiComm());
+    MPI_Comm_split( rawMpiComm, myPID, myPID, &splitComm);
 
-    int n=0, maxLen=serialGraph_[myPID]->MaxNumIndices();
-    std::vector<int> lIdxs( maxLen ), gIdxs( maxLen );
-    Epetra_MpiComm singleComm( splitComm );
-    singleMap_ = Teuchos::rcp( new Epetra_Map( numAll, 0, singleComm ) );
-    singleGraph_ = Teuchos::rcp( new Epetra_CrsGraph( Copy, *singleMap_, 0 ) );
+    int n=0, maxLen=serialGraph_[myPID]->getLocalNumEntries();
+    std::vector<LO> lIdxs( maxLen );
+    std::vector<GO> gIdxs( maxLen );
+    Teuchos::RCP<const Teuchos::MpiComm<int>> singleComm( new Teuchos::MpiComm<int>( splitComm ) );
+    singleMap_ = Teuchos::rcp( new TpetraMap( (GO)numAll, (GO)0, singleComm ) );
+    singleGraph_ = Teuchos::rcp( new TpetraCrsGraph( singleMap_, (size_t)0 ) );
     for (int i=0; i<numAll; i++)
     {
-      serialGraph_[myPID]->ExtractMyRowCopy( i, maxLen, n, lIdxs.data() );
+      // Use Kokkos views for Tpetra 17 getLocalRowCopy
+      TpetraCrsGraph::nonconst_local_inds_host_view_type lIdxsKokkos(lIdxs.data(), maxLen);
+      size_t n = 0;
+      serialGraph_[myPID]->getLocalRowCopy( i, lIdxsKokkos, n );
       for (int j=0; j<n; j++)
       {
         gIdxs[j] = gidList_[ lIdxs[j] ];
-      } 
-     
-      singleGraph_->InsertGlobalIndices( gidList_[i], n, gIdxs.data() );
+      }
+      Teuchos::Array<GO> goGIDs(n);
+      for (int j=0; j<n; ++j) goGIDs[j] = gIdxs[j];
+      singleGraph_->insertGlobalIndices( gidList_[i], goGIDs );
     }
 
-    // Now the fill is complete for each graph.
-    //for (int proc = 0; proc < numProcs; ++proc )
-    //   serialGraph_[proc]->FillComplete(); 
-    singleGraph_->FillComplete();
-    singleGraph_->OptimizeStorage();
+    singleGraph_->fillComplete();
 #endif
   } 
   else
@@ -337,66 +390,66 @@ bool HBBlockJacobiPrecond::initGraph( const Teuchos::RCP<Problem> & problem )
     endN_ = M_+1;
   }
   
-  Amesos amesosFactory;
-  Teuchos::ParameterList params;
+  Teuchos::ParameterList amesos2Params;
   // We are always moving the system to one processor, so the solver should not check inputs to reduce overhead.
-  params.set( "TrustMe", true );
-  
+  amesos2Params.set( "TrustMe", true );
+  amesos2Params.set( "IsContiguous", false );
+  amesos2Params.set( "Transpose", false );
+
   // Generate the vectors and matrices for the N_ linear problems to be solved on the diagonal.
-  // epetraMatrix_               : object  having the same distribution as the original system.
+  // tpetraMatrix_              : object  having the same distribution as the original system.
   // serialMatrix_/serialVector_ : objects having all rows on a single processor; target for exporting dist objects.
   // singleMatrix_/singleVector_ : objects having all rows on a single processor with a split communicator.
   if (numProcs > 1)
   {
-    epetraMatrix_.resize(1);
-    epetraMatrix_[0] = Teuchos::rcp( new Epetra_CrsMatrix( Copy, *epetraGraph_ ) );
-    epetraMatrix_[0]->FillComplete();
-    epetraMatrix_[0]->OptimizeStorage();
+    tpetraMatrix_.resize(1);
+    tpetraMatrix_[0] = Teuchos::rcp( new TpetraCrsMatrix( tpetraGraph_ ) );
+    tpetraMatrix_[0]->fillComplete();
 
-    serialVector_ = Teuchos::rcp( new Epetra_MultiVector( *serialEpetraMap_[myPID], 1 ) );
+    serialVector_ = Teuchos::rcp( new TpetraMultiVector( serialTpetraMap_[myPID], 1 ) );
 
     // Update the importer for performing the matrix importing.
     for (int proc = 0; proc < numProcs; ++proc )
     {
-      serialMatrix_ = Teuchos::rcp( new Epetra_CrsMatrix( Copy, *serialGraph_[proc] ) );
-      serialImporter_[proc] = Teuchos::rcp( new Epetra_Import( serialMatrix_->RowMap(), epetraMatrix_[0]->RowMap() ) ); 
+      serialMatrix_ = Teuchos::rcp( new TpetraCrsMatrix( serialGraph_[proc] ) );
+      serialImporter_[proc] = Teuchos::rcp( new TpetraImport( serialGraph_[proc]->getMap(), tpetraMatrix_[0]->getMap() ) );
     }
- 
-    singleMatrix_.resize(endN_-beginN_);
-    epetraProblem_.resize(endN_-beginN_);
-    amesosPtr_.resize(endN_-beginN_);
 
-#ifdef Xyce_PARALLEL_MPI 
-    singleRHS_ = Teuchos::rcp( new Epetra_MultiVector( *singleMap_, 1 ) );
-    singleSoln_ = Teuchos::rcp( new Epetra_MultiVector( *singleMap_, 1 ) );
+    singleMatrix_.resize(endN_-beginN_);
+    amesos2Ptr_.resize(endN_-beginN_);
+
+#ifdef Xyce_PARALLEL_MPI
+    singleRHS_ = Teuchos::rcp( new TpetraMultiVector( singleMap_, 1 ) );
+    singleSoln_ = Teuchos::rcp( new TpetraMultiVector( singleMap_, 1 ) );
 
     for (int i=0; i<endN_-beginN_; ++i) {
-      singleMatrix_[i] = rcp( new Epetra_CrsMatrix( Copy, *singleGraph_ ) );
-      singleMatrix_[i]->FillComplete();
-      singleMatrix_[i]->OptimizeStorage();
-      epetraProblem_[i] = rcp( new Epetra_LinearProblem( &*singleMatrix_[i], &*singleRHS_, &*singleSoln_ ) );
-      amesosPtr_[i] = rcp( amesosFactory.Create( "Klu", *epetraProblem_[i] ) );
-      amesosPtr_[i]->SetParameters( params );
-      amesosPtr_[i]->SymbolicFactorization();
+      singleMatrix_[i] = rcp( new TpetraCrsMatrix( singleGraph_ ) );
+      singleMatrix_[i]->fillComplete();
+
+      // Create Amesos2 solver for each frequency block
+      Teuchos::RCP<Teuchos::ParameterList> params = Teuchos::parameterList(amesos2Params);
+      amesos2Ptr_[i] = Amesos2::create<TpetraCrsMatrix,TpetraMultiVector>("Basker", singleMatrix_[i]);
+      amesos2Ptr_[i]->setParameters( params );
+      amesos2Ptr_[i]->symbolicFactorization();
     }
 #endif
   }
-  else 
+  else
   {
-    epetraRHS_ = Teuchos::rcp( new Epetra_MultiVector( *epetraMap_, 1 ) );
-    epetraSoln_ = Teuchos::rcp( new Epetra_MultiVector( *epetraMap_, 1 ) );
-    epetraMatrix_.resize(M_+1);
-    epetraProblem_.resize(M_+1);
-    amesosPtr_.resize(M_+1);
+    tpetraRHS_ = Teuchos::rcp( new TpetraMultiVector( tpetraMap_, 1 ) );
+    tpetraSoln_ = Teuchos::rcp( new TpetraMultiVector( tpetraMap_, 1 ) );
+    tpetraMatrix_.resize(M_+1);
+    amesos2Ptr_.resize(M_+1);
 
     for (int i=0; i<M_+1; ++i) {
-      epetraMatrix_[i] = rcp( new Epetra_CrsMatrix( Copy, *epetraGraph_ ) );
-      epetraMatrix_[i]->FillComplete();
-      epetraMatrix_[i]->OptimizeStorage();
-      epetraProblem_[i] = rcp( new Epetra_LinearProblem( &*epetraMatrix_[i], &*epetraRHS_, &*epetraSoln_ ) );
-      amesosPtr_[i] = rcp( amesosFactory.Create( "Klu", *epetraProblem_[i] ) );
-      amesosPtr_[i]->SetParameters( params );
-      amesosPtr_[i]->SymbolicFactorization();
+      tpetraMatrix_[i] = rcp( new TpetraCrsMatrix( tpetraGraph_ ) );
+      tpetraMatrix_[i]->fillComplete();
+
+      // Create Amesos2 solver for each frequency block
+      Teuchos::RCP<Teuchos::ParameterList> params = Teuchos::parameterList(amesos2Params);
+      amesos2Ptr_[i] = Amesos2::create<TpetraCrsMatrix,TpetraMultiVector>("Basker", tpetraMatrix_[i]);
+      amesos2Ptr_[i]->setParameters( params );
+      amesos2Ptr_[i]->symbolicFactorization();
     }
   }
 
@@ -504,13 +557,14 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
   int tmpNNZs=0;
   double cplxCoeff = 0.0;
   std::vector<double> tmpCoeffs(maxRefNNZs_), tmpCoeffs2(2*maxRefNNZs_);
-  std::vector<int> refIdxs(maxRefNNZs_), refIdxs2(2*maxRefNNZs_);
+  std::vector<GO> refIdxs(maxRefNNZs_);
+  std::vector<GO> refIdxs2(2*maxRefNNZs_);
 
   // Get the values for each row of appdFdxSum/appdQdxSum and insert them into the matrix.
 
-  // Since we are reusing this object, reinitialize it. 
+  // Since we are reusing this object, reinitialize it.
   if (numProcs > 1)
-      epetraMatrix_[0]->PutScalar(0.0);
+      tpetraMatrix_[0]->setAllToScalar(0.0);
 
   int origLocalRows = origMap->numLocalEntities();
   int origGlobalRows = origMap->numGlobalEntities();
@@ -525,17 +579,17 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
     for ( int i=0; i<origLocalRows; ++i ) 
     {
       // Get the global ID for this row.
-      int gid = epetraMap_->GID( i );
+      int gid = tpetraMap_->getGlobalElement( i );
 
       // Load [G_bar -i*omega*C_bar; i*omega*C_bar G_bar]
 
       // Get the indices for the first block of the matrix (G_bar)
-      appdFdxSum->getRowCopy( gid, maxRefNNZs_, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+      appdFdxSum->getRowCopy( gid, maxRefNNZs_, tmpNNZs, &tmpCoeffs[0], refIdxs.data() );
       
       if (numProcs > 1)
-        epetraMatrix_[0]->ReplaceGlobalValues( gid, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+        tpetraMatrix_[0]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
       else
-        epetraMatrix_[nB]->ReplaceGlobalValues( gid, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+        tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
 
       // Modify the indices for the fourth block
       for ( int j=0; j<tmpNNZs; ++j ) 
@@ -543,22 +597,22 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
         refIdxs[j] += origGlobalRows;
       }
       if (numProcs > 1)
-        epetraMatrix_[0]->ReplaceGlobalValues( gid+origGlobalRows, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+        tpetraMatrix_[0]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
       else
-        epetraMatrix_[nB]->ReplaceGlobalValues( gid+origGlobalRows, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+        tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
 
       // Add in complex part of REF matrix if non-zero.
       if (cplxCoeff != 0.0) 
       {
         // Get the indices for the first block of the matrix (G_bar)
-        appdQdxSum->getRowCopy( gid, maxRefNNZs_, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+        appdQdxSum->getRowCopy( gid, maxRefNNZs_, tmpNNZs, &tmpCoeffs[0], refIdxs.data() );
 
         // Insert the second block
         for (int ii=0; ii<tmpNNZs; ++ii) { tmpCoeffs[ii] *= cplxCoeff; }
         if (numProcs > 1)
-          epetraMatrix_[0]->ReplaceGlobalValues( gid+origGlobalRows, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+          tpetraMatrix_[0]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
         else
-          epetraMatrix_[nB]->ReplaceGlobalValues( gid+origGlobalRows, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+          tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
 
         // Insert the third block
         for (int ii=0; ii<tmpNNZs; ++ii) {
@@ -566,9 +620,9 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
           refIdxs[ii] += origGlobalRows;
         }
         if (numProcs > 1)
-          epetraMatrix_[0]->ReplaceGlobalValues( gid, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
-        else 
-          epetraMatrix_[nB]->ReplaceGlobalValues( gid, tmpNNZs, &tmpCoeffs[0], &refIdxs[0] );
+          tpetraMatrix_[0]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
+        else
+          tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(refIdxs.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs.data(), (size_t)tmpNNZs) );
       }
     }
 
@@ -576,7 +630,7 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
     // First collect individual entries and convert local ids to global ids.
     int numRows = linFreqNZRows.size();
     std::vector< std::vector< double > > realEntries(numRows), imagEntries(numRows);
-    std::vector< std::vector< int > > indices(numRows);
+    std::vector< std::vector< GO > > indices(numRows);
     std::vector< Util::FreqMatEntry >::const_iterator it = linFreqdFdx[nB].begin(); 
     for ( ; it != linFreqdFdx[nB].end(); it++ ) 
     {
@@ -598,17 +652,17 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
       
       // Insert first quadrant, G
       if (numProcs > 1)
-        epetraMatrix_[0]->SumIntoGlobalValues( gid, realEntries[i].size(), &realEntries[i][0], &indices[i][0] );
+        tpetraMatrix_[0]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(indices[i].data(), realEntries[i].size()), Teuchos::ArrayView<const Scalar>(realEntries[i].data(), realEntries[i].size()) );
       else
-        epetraMatrix_[nB]->SumIntoGlobalValues( gid, realEntries[i].size(), &realEntries[i][0], &indices[i][0] );
+        tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(indices[i].data(), realEntries[i].size()), Teuchos::ArrayView<const Scalar>(realEntries[i].data(), realEntries[i].size()) );
 
       // Insert second quadrant, positive C.
       if (cplxCoeff != 0.0)
       {
         if (numProcs > 1)
-          epetraMatrix_[0]->SumIntoGlobalValues( gid+origGlobalRows, imagEntries[i].size(), &imagEntries[i][0], &indices[i][0] );
+          tpetraMatrix_[0]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(indices[i].data(), imagEntries[i].size()), Teuchos::ArrayView<const Scalar>(imagEntries[i].data(), imagEntries[i].size()) );
         else
-          epetraMatrix_[nB]->SumIntoGlobalValues( gid+origGlobalRows, imagEntries[i].size(), &imagEntries[i][0], &indices[i][0] );
+          tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(indices[i].data(), imagEntries[i].size()), Teuchos::ArrayView<const Scalar>(imagEntries[i].data(), imagEntries[i].size()) );
       }
 
       // Shift column indices for third and fourth quadrant loads and conjugate imagEntries[i].
@@ -622,26 +676,26 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
       if (cplxCoeff != 0.0)
       {
         if (numProcs > 1)
-          epetraMatrix_[0]->SumIntoGlobalValues( gid, imagEntries[i].size(), &imagEntries[i][0], &indices[i][0] );
+          tpetraMatrix_[0]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(indices[i].data(), imagEntries[i].size()), Teuchos::ArrayView<const Scalar>(imagEntries[i].data(), imagEntries[i].size()) );
         else
-          epetraMatrix_[nB]->SumIntoGlobalValues( gid, imagEntries[i].size(), &imagEntries[i][0], &indices[i][0] );
+          tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)gid, Teuchos::ArrayView<const GO>(indices[i].data(), imagEntries[i].size()), Teuchos::ArrayView<const Scalar>(imagEntries[i].data(), imagEntries[i].size()) );
       }
 
       // Insert fourth quadrant, G
       if (numProcs > 1)
-        epetraMatrix_[0]->SumIntoGlobalValues( gid+origGlobalRows, realEntries[i].size(), &realEntries[i][0], &indices[i][0] );
+        tpetraMatrix_[0]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(indices[i].data(), realEntries[i].size()), Teuchos::ArrayView<const Scalar>(realEntries[i].data(), realEntries[i].size()) );
       else
-        epetraMatrix_[nB]->SumIntoGlobalValues( gid+origGlobalRows, realEntries[i].size(), &realEntries[i][0], &indices[i][0] );
+        tpetraMatrix_[nB]->sumIntoGlobalValues( (GO)(gid+origGlobalRows), Teuchos::ArrayView<const GO>(indices[i].data(), realEntries[i].size()), Teuchos::ArrayView<const Scalar>(realEntries[i].data(), realEntries[i].size()) );
     }
 
     // Wait for the other processors.
-    epetraMatrix_[0]->Comm().Barrier();
+    tpetraMatrix_[0]->getComm()->barrier();
 
-    // In parallel, move the current matrix information to a local processor 
+    // In parallel, move the current matrix information to a local processor
     if (numProcs > 1)
     {
       // Sum in any off processor contributions from the frequency-domain loading.
-      epetraMatrix_[0]->FillComplete();
+      tpetraMatrix_[0]->fillComplete();
 
       // Migrate the matrix to one processor.
       int nOverP = (M_+1) / numProcs;
@@ -651,24 +705,34 @@ bool HBBlockJacobiPrecond::initValues( const Teuchos::RCP<Problem> & problem )
       if (proc >= numProcs)
         proc = numProcs-1;
 
-      serialMatrix_ = Teuchos::rcp( new Epetra_CrsMatrix( Copy, *serialGraph_[proc] ) );
-      serialMatrix_->Import( *epetraMatrix_[0], *serialImporter_[proc], Insert );
-      serialMatrix_->FillComplete();
+      // Copy distributed matrix to serial matrix via import
+      serialMatrix_ = Teuchos::rcp( new TpetraCrsMatrix( serialGraph_[proc] ) );
+      serialMatrix_->doImport( *tpetraMatrix_[0], *serialImporter_[proc], Tpetra::INSERT );
+      serialMatrix_->fillComplete();
 
       if ( nB >= beginN_ && nB < endN_ )
       {
         int idx = nB - beginN_;
-        int myRows = serialEpetraMap_[myPID]->NumGlobalElements();
+        int myRows = serialTpetraMap_[myPID]->getGlobalNumElements();
         for (int i=0; i<myRows; i++)
         {
           int gid_i=gidList_[i];
-          serialMatrix_->ExtractGlobalRowCopy( gid_i, 2*maxRefNNZs_, tmpNNZs, &tmpCoeffs2[0], &refIdxs2[0] );
-          singleMatrix_[idx]->ReplaceGlobalValues( gid_i, tmpNNZs, &tmpCoeffs2[0], &refIdxs2[0] );
+          size_t numEntries = serialMatrix_->getNumEntriesInGlobalRow(gid_i);
+          if ((int)numEntries > 2*maxRefNNZs_) {
+            tmpCoeffs2.resize(numEntries);
+            refIdxs2.resize(numEntries);
+          }
+          TpetraCrsMatrix::nonconst_global_inds_host_view_type refIdxs2Kokkos(refIdxs2.data(), refIdxs2.size());
+          TpetraCrsMatrix::nonconst_values_host_view_type tmpCoeffs2Kokkos(tmpCoeffs2.data(), tmpCoeffs2.size());
+          size_t tmpNNZs_s = 0;
+          serialMatrix_->getGlobalRowCopy( gid_i, refIdxs2Kokkos, tmpCoeffs2Kokkos, tmpNNZs_s );
+          tmpNNZs = (int)tmpNNZs_s;
+          singleMatrix_[idx]->sumIntoGlobalValues( (GO)gid_i, Teuchos::ArrayView<const GO>(refIdxs2.data(), (size_t)tmpNNZs), Teuchos::ArrayView<const Scalar>(tmpCoeffs2.data(), (size_t)tmpNNZs) );
         }
-      } 
-      
+      }
+
       // Wait for the other processors.
-      epetraMatrix_[0]->Comm().Barrier();
+      tpetraMatrix_[0]->getComm()->barrier();
     }
 
   } // for ( int nB=0; nB<=M_; ++nB ) 
@@ -695,17 +759,32 @@ bool HBBlockJacobiPrecond::compute()
 
   // Compute numeric factorization for each block.
   for ( int i=0; i<endN_-beginN_; ++i ) {
-    amesosPtr_[i]->NumericFactorization();
+    amesos2Ptr_[i]->numericFactorization();
   }
 
-  if ( Teuchos::is_null( epetraPrec_ ) )
-    epetraPrec_ = blockJacobiOperator( epetraProblem_, amesosPtr_, 
-                                       diffCMatrix_, diffGMatrix_, 
-                                       hbLoaderPtr_, hbBuilderPtr_, 
-                                       freqs_, std::pair<int,int>(beginN_, endN_), 
-                                       hbOsc_ );
+  // The preconditioner is a Tpetra::Operator that wraps the Amesos2 solvers.
+  // It is created lazily on first apply() call if not already set.
+  if ( Teuchos::is_null( tpetraPrec_ ) )
+  {
+    // Create the Tpetra operator that uses the Amesos2 solvers for block Jacobi.
+    Teuchos::RCP<HBBlockJacobiTpetraOperator> tpetraOp = Teuchos::rcp( new HBBlockJacobiTpetraOperator );
 
-  if ( Teuchos::is_null( epetraPrec_ ) )
+    // N_ is already set from blockCount() in initGraph.
+    // freqs_ has size 2*M_+1, and N_ = 2*M_+1 = freqs_.size().
+    tpetraOp->initialize(
+        amesos2Ptr_,
+        hbLoaderPtr_,
+        hbBuilderPtr_,
+        freqs_,
+        std::pair<int,int>(beginN_, endN_),
+        (int)freqs_.size(),
+        hbOsc_
+        );
+
+    tpetraPrec_ = tpetraOp;
+  }
+
+  if ( Teuchos::is_null( tpetraPrec_ ) )
     return false;
 
   return precStatus;
@@ -714,7 +793,7 @@ bool HBBlockJacobiPrecond::compute()
 //-----------------------------------------------------------------------------
 // Function      : HBBlockJacobiPrecond::apply
 // Purpose       : Calls the actual preconditioner to apply y = M*x.
-// Special Notes :
+// Special Notes : Migrated from Epetra to Tpetra for Trilinos 17.x compatibility.
 // Scope         : Public
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
 // Creation Date : 11/11/08
@@ -723,19 +802,27 @@ int HBBlockJacobiPrecond::apply( MultiVector & x, MultiVector & y )
 {
   int precStatus = 0;
 
-  EpetraVectorAccess* e_x = dynamic_cast<EpetraVectorAccess *>( &x );
-  EpetraVectorAccess* e_y = dynamic_cast<EpetraVectorAccess *>( &y );
-
   if (VERBOSE_LINEAR)
   {
     Xyce::dout() << "HBBlockJacobiPrecond::apply: " << std::endl;
   }
 
-  // If there is no preconditioner to apply return a nonzero code
-  if( Teuchos::is_null(epetraPrec_) )
+  // Cast the abstract vectors to TpetraVectorAccess to get Tpetra objects
+  const TpetraVectorAccess* e_x = dynamic_cast<const TpetraVectorAccess*>( &x );
+  TpetraVectorAccess* e_y = dynamic_cast<TpetraVectorAccess*>( &y );
+
+  if (e_x && e_y) {
+    // If there is no preconditioner to apply return a nonzero code
+    if( Teuchos::is_null(tpetraPrec_) )
+      precStatus = -1;
+    else
+      precStatus = tpetraPrec_->ApplyBlockJacobiMV(x, y);
+  }
+  else {
+    Xyce::Report::DevelFatal0().in("HBBlockJacobiPrecond::apply()")
+      << "Vectors are not TpetraVector instances!";
     precStatus = -1;
-  else
-    precStatus = epetraPrec_->Apply( e_x->epetraObj(), e_y->epetraObj() );
+  }
 
   return precStatus;
 }

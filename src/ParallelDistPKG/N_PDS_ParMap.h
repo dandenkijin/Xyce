@@ -75,31 +75,31 @@ public:
   // Number of global "entities" represented as vertices in the graph. These
   // may be, for example, equations for the linear algebra quantities or
   // devices/nodes for the circuit graph.
-  virtual int numGlobalEntities() const = 0;
+  virtual long long numGlobalEntities() const = 0;
 
   // Number of local (on processor) "entities".
-  virtual int numLocalEntities() const = 0;
+  virtual long long numLocalEntities() const = 0;
 
   // Indexing base (0 or 1) used for the maps.
   virtual int indexBase() const = 0;
 
   // Minimum globally-numbered identifier on this processor.
-  virtual int minMyGlobalEntity() const = 0;
+  virtual long long minMyGlobalEntity() const = 0;
 
   // Maximum globally-numbered identifier on this processor.
-  virtual int maxMyGlobalEntity() const = 0;
+  virtual long long maxMyGlobalEntity() const = 0;
 
   // Maximum globally-numbered identifier.
-  virtual int maxGlobalEntity() const = 0;
+  virtual long long maxGlobalEntity() const = 0;
 
   // Comm object
   const Xyce::Parallel::Communicator& pdsComm() const { return pdsComm_; }
 
   // dereference global index to get local index
-  virtual int globalToLocalIndex(int global_index) const = 0;
+  virtual int globalToLocalIndex(long long global_index) const = 0;
 
   // dereference local index to get global index
-  virtual int localToGlobalIndex(int local_index) const = 0;
+  virtual long long localToGlobalIndex(int local_index) const = 0;
 
   // Output the map to a file
   virtual void writeToFile(const char * filename) const = 0;

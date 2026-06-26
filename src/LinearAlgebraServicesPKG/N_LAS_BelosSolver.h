@@ -38,6 +38,8 @@
 #ifndef Xyce_N_LAS_BelosSolver_h
 #define Xyce_N_LAS_BelosSolver_h
 
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
 #include <Teuchos_RCP.hpp>
 
 #include <BelosLinearProblem.hpp>
@@ -46,19 +48,14 @@
 #include <N_UTL_fwd.h>
 #include <N_LAS_Solver.h>
 
-class Epetra_LinearProblem;
-class Epetra_MultiVector;
-class Epetra_Operator;
-
-class Ifpack_CrsRiluk;
-class Ifpack_IlukGraph;
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Operator.hpp>
 
 namespace Teuchos {
-  class ParamList;
+  class ParameterList;
 }
 
 #include <N_UTL_Param.h>
-#include <N_LAS_TransformTool.h>
 
 namespace Xyce {
 namespace Linear {
@@ -175,9 +172,19 @@ private:
   int outputLS_;
   int outputBaseLS_;
 
+  // Tpetra type definitions
+  using Scalar = double;
+  using LO = int;
+  using GO = long long;
+  using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+  using TpetraMultiVector = Tpetra::MultiVector<Scalar, LO, GO, Node>;
+  using TpetraVector = Tpetra::Vector<Scalar, LO, GO, Node>;
+  using TpetraOperator = Tpetra::Operator<Scalar, LO, GO, Node>;
+
   // Linear Problem
-  Epetra_LinearProblem * problem_;
-  Teuchos::RCP<Belos::LinearProblem<double,Epetra_MultiVector,Epetra_Operator> > belosProblem_;
+  Teuchos::RCP<TpetraOperator> problem_;
+  Teuchos::RCP<Belos::LinearProblem<Scalar,TpetraMultiVector,TpetraOperator> > belosProblem_;
 
   // Option block pointer
   Teuchos::RCP<Util::OptionBlock> options_;
@@ -189,20 +196,16 @@ private:
   double linearResidual_;
 
   // Pointer to the Belos linear solver
-  Teuchos::RCP<Belos::SolverManager<double,Epetra_MultiVector,Epetra_Operator> > solver_;
+  Teuchos::RCP<Belos::SolverManager<Scalar,TpetraMultiVector,TpetraOperator> > solver_;
 
   // Timing tool
   Teuchos::RCP<Util::Timer> timer_;
-
-  // Transform support
-  Teuchos::RCP<Transform> transform_;
-  Epetra_LinearProblem * tProblem_;
 
   bool isPrecSet_;
   Teuchos::RCP<Preconditioner> precond_;
 
   // Belos preconditioning object.
-  Teuchos::RCP<Epetra_Operator> belosPrecond_;
+  Teuchos::RCP<TpetraOperator> belosPrecond_;
 
   // Belos parameter list.
   Teuchos::RCP<Teuchos::ParameterList> belosParams_;

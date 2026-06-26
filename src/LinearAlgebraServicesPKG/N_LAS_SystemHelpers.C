@@ -147,7 +147,7 @@ void extractValues( const Matrix& inputMatrix,
     // Get basic information from input graph.
     const Graph* inGraph = inputMatrix.getGraph();   
     int in_currNNZ, in_maxNNZ = inGraph->maxNumIndices();
-    std::vector<int> inIdxs(in_maxNNZ);
+    std::vector<long long> inIdxs(in_maxNNZ);
     std::vector<double> inValues(in_maxNNZ);
 
     // Extract the values from the inputMatrix and place them in each of the 
@@ -160,11 +160,11 @@ void extractValues( const Matrix& inputMatrix,
       // Get basic information from this graph.
       int numMyRows = outGraph->numLocalEntities();
       int currNNZ, maxNNZ = outGraph->maxNumIndices();
-      std::vector<int> outIdxs(maxNNZ);
+      std::vector<long long> outIdxs(maxNNZ);
       std::vector<double> values(maxNNZ);
       for (int j=0; j<numMyRows; j++)
       {
-         int globalRow = outGraph->localToGlobalRowIndex(j);
+         long long globalRow = outGraph->localToGlobalRowIndex(j);
 
          // Extract entries needed by the output matrix.
          outGraph->extractGlobalRowCopy( globalRow, maxNNZ, currNNZ, &outIdxs[0] );

@@ -57,7 +57,7 @@
 
 #include <Stokhos_Sacado.hpp>
 #include <Sacado_No_Kokkos.hpp>
-#include <Stokhos_Sparse3TensorUtilities.hpp>
+#include <Stokhos_Tpetra_Sparse3TensorUtilities.hpp>
 
 // ---------- Forward declarations --------
 

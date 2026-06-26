@@ -224,7 +224,7 @@ public:
   // Returns the number of adjacent nodes, including ground, without their GIDs.
   int numAdjNodesWithGround( int gid ) const;
 
-  const std::map< int, int > &getDepSolnGIDMap() const {
+  const std::map< long long, int > &getDepSolnGIDMap() const {
     return depSolnGIDMap_;
   }
 
@@ -263,7 +263,7 @@ private:
   // Pointer to the time-integration manager object.
   mutable CktNodeList *                 orderedNodeListPtr_;
 
-  std::map< int, int >                  depSolnGIDMap_;
+  std::map< long long, int >             depSolnGIDMap_;
 
   // this is a list of nodes to be supernoded
   // format is: nodeToBeReplaced, nodeToBeKept in each pair.

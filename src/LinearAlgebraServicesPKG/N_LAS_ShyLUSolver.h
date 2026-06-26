@@ -41,28 +41,33 @@
 // ---------- Standard Includes ----------
 
 // ----------   Xyce Includes   ----------
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
 #include <Teuchos_RCP.hpp>
 
-#ifdef Xyce_SHYLU
-#include <Ifpack_ShyLU.h>
-#endif
+#include <Amesos2.hpp>
 
 #include <N_LAS_Solver.h>
+#include <N_LAS_TpetraProblem.h>
+
+// Tpetra type traits for Xyce
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar, LO, GO, Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar, LO, GO, Node>;
 
 // ---------  Other Includes  -----------
 
 // ---------  Fwd Declares --------------
-
-class Epetra_LinearProblem;
-class Epetra_MultiVector;
-class Epetra_Operator;
 
 namespace Teuchos {
   class ParamList;
 }
 
 #include <N_UTL_Param.h>
-#include <N_LAS_TransformTool.h>
 
 namespace Xyce {
 namespace Linear {
@@ -80,7 +85,7 @@ class ShyLUSolver : public Solver
 public:
 
   //Constructors
-  ShyLUSolver( 
+  ShyLUSolver(
     Problem &     problem,
     Util::OptionBlock & options );
 
@@ -125,7 +130,7 @@ public:
   void resetInnerTol()
   { setInnerTol( innerTolDefault_ ); }
 
-  // Relative Threshold 
+  // Relative Threshold
   const double & getRelThresh() const
   { return relThresh_; }
   void setRelThresh(const double & value)
@@ -194,7 +199,7 @@ private:
   // ShyLU Schur complement solver
   std::string schurSolver_ ;
   // ShyLU Schur approximation type
-  std::string schurApproxType_ ; 
+  std::string schurApproxType_ ;
 
   // Default parameters for solver.
   const int symmetryDefault_;
@@ -217,7 +222,7 @@ private:
   int outputBaseLS_;
 
   // Linear Problem
-  Epetra_LinearProblem * problem_;
+  TpetraProblem * problem_;
 
   // Option block pointer
   Teuchos::RCP<Util::OptionBlock> options_;
@@ -228,15 +233,15 @@ private:
   // Linear residual returned from the linear solver
   double linearResidual_;
 
-  // Pointer to the ShyLU linear solver
-  Teuchos::RCP<Ifpack_ShyLU> solver_;
+  // Pointer to the ShyLU linear solver (via Amesos2 ShyLUBasker)
+  Teuchos::RCP<Amesos2::Solver<TpetraCrsMatrix, TpetraMultiVector> > solver_;
 
   // Timing tool
   Teuchos::RCP<Util::Timer> timer_;
 
   // Transform support
   Teuchos::RCP<Transform> transform_;
-  Epetra_LinearProblem * tProblem_;
+  TpetraProblem * tProblem_;
 
   // ShyLU parameter list.
   Teuchos::RCP<Teuchos::ParameterList> shyluParams_;

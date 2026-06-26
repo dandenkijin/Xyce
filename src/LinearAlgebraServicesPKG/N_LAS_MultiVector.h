@@ -40,6 +40,7 @@
 #define Xyce_N_LAS_MultiVector_h
 
 // ---------- Standard Includes ----------
+#include <iosfwd>
 #include <string>
 #include <map>
 #include <vector>
@@ -151,20 +152,20 @@ public:
   virtual void writeToFile( const char * filename, bool useLIDs=false, bool mmFormat=false ) const = 0;
 
   // Get for vector elements by their global index (const version)
-  virtual const double & getElementByGlobalIndex(const int & global_index, const int & vec_index = 0) const = 0;
+  virtual const double & getElementByGlobalIndex(const long long & global_index, const int & vec_index = 0) const = 0;
 
   // Set for vector elements by their global index
-  virtual bool setElementByGlobalIndex(const int & global_index, const double & val,
+  virtual bool setElementByGlobalIndex(const long long & global_index, const double & val,
   	                               const int & vec_index = 0) = 0;
 
   // Sum vector elements by their global index
-  virtual bool sumElementByGlobalIndex(const int & global_index, const double & val,
+  virtual bool sumElementByGlobalIndex(const long long & global_index, const double & val,
   	                               const int & vec_index = 0) = 0;
 
   // Clear the external vector map
   virtual void clearExternVectorMap() = 0;
   // Add an element to the external vector map
-  virtual void addElementToExternVectorMap(const int & global_index,
+  virtual void addElementToExternVectorMap(const long long & global_index,
   	                                   const double & value) = 0;
 
   // Print the underlying object.

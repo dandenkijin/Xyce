@@ -128,6 +128,13 @@ target_link_libraries(Xyce
   PUBLIC XyceLib
   PRIVATE $<BUILD_LOCAL_INTERFACE:sanitizers>)
 
+# Link MPI libraries (needed when Trilinos is built with MPI)
+find_library(MPI_LIBRARY NAMES mpi DOC "MPI library")
+if(MPI_LIBRARY)
+  target_link_libraries(Xyce PUBLIC ${MPI_LIBRARY})
+  target_link_libraries(XyceLib PUBLIC ${MPI_LIBRARY})
+endif()
+
 if(Xyce_ENABLE_CODE_COVERAGE)
   append_coverage_compiler_flags(XyceLib)
   append_coverage_compiler_flags(Xyce)

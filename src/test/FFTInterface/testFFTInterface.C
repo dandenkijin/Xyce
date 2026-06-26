@@ -29,12 +29,11 @@
 #include <N_PDS_ParMap.h>
 #include <N_PDS_Comm.h>
 #include <N_PDS_ParHelpers.h>
-#include <N_LAS_EpetraVector.h>
+#include <N_LAS_TpetraVector.h>
 #include <N_LAS_BlockVector.h>
 
-#include <Epetra_SerialComm.h>
-#include <Epetra_Map.h>
-#include <Epetra_BlockMap.h>
+#include <Teuchos_DefaultSerialComm.hpp>
+#include <Tpetra_Map.hpp>
 
 #include <iostream>
 #include <vector>
@@ -78,17 +77,17 @@ int main(int argc, char* argv[])
   // the interface since Xyce::Linear::Vector derives from MultiVector, one
   // can use this same interface for Xyce::Linear::Vector objects
   Teuchos::RCP<Xyce::Parallel::Communicator> pdsComm = Teuchos::rcp( Xyce::Parallel::createPDSComm( argc, argv ) );
-  std::vector<int> realLbMap(numPts, 0.0);
-  std::vector<int> complexLbMap(lengthTransformedSignal, 0.0);
+  std::vector<int> realLbMap(numPts, 0);
+  std::vector<int> complexLbMap(lengthTransformedSignal, 0);
   Teuchos::RCP<Xyce::Parallel::ParMap> parMapForReal = 
     Teuchos::rcp( Xyce::Parallel::createPDSParMap( numPts, numPts, realLbMap, 0, *pdsComm.get() ) );
   Teuchos::RCP<Xyce::Parallel::ParMap> parMapForComplex = 
     Teuchos::rcp( Xyce::Parallel::createPDSParMap( lengthTransformedSignal, lengthTransformedSignal, complexLbMap, 0, *pdsComm.get() ) );
   
-  Xyce::Linear::EpetraVector timeMV( *parMapForReal );
-  Xyce::Linear::EpetraVector inputSignalMV( *parMapForReal );
-  Xyce::Linear::EpetraVector outputSignalMV( *parMapForComplex );
-  Xyce::Linear::EpetraVector backSignalMV( *parMapForReal );
+  Xyce::Linear::TpetraVector timeMV( *parMapForReal );
+  Xyce::Linear::TpetraVector inputSignalMV( *parMapForReal );
+  Xyce::Linear::TpetraVector outputSignalMV( *parMapForComplex );
+  Xyce::Linear::TpetraVector backSignalMV( *parMapForReal );
   
   // Fill in the vectors
   for(int i=0; i<numPts; i++)

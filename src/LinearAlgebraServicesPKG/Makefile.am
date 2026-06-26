@@ -19,18 +19,12 @@ amesos2_SOURCES = \
   N_LAS_Amesos2Solver.h
 endif
 
-ksparse_SOURCES = \
-  N_LAS_KSparseSolver.C \
-  N_LAS_KSparseSolver.h 
-
-SUBDIRS=ksparse
 
 libLinearAlgebraServices_la_SOURCES = \
   $(belos_SOURCES) \
   $(ml_SOURCES) \
   $(shylu_SOURCES) \
   $(amesos2_SOURCES) \
-  $(ksparse_SOURCES) \
   N_LAS_SimpleSolver.C \
   N_LAS_IRSolver.C \
   N_LAS_AmesosSolver.C \
@@ -46,20 +40,19 @@ libLinearAlgebraServices_la_SOURCES = \
   N_LAS_ESBuilder.C \
   N_LAS_PCEBuilder.C \
   N_LAS_HBBuilder.C \
-  N_LAS_TransformTool.C \
   N_LAS_TranSolverFactory.C \
   N_LAS_BlockSystemHelpers.C \
-  N_LAS_EpetraBlockMatrix.C \
-  N_LAS_EpetraBlockMultiVector.C \
-  N_LAS_EpetraBlockVector.C \
-  N_LAS_EpetraGraph.C \
-  N_LAS_EpetraHelpers.C \
-  N_LAS_EpetraImporter.C \
-  N_LAS_EpetraMatrix.C \
-  N_LAS_EpetraMultiVector.C \
-  N_LAS_EpetraProblem.C \
-  N_LAS_EpetraVector.C \
-  N_LAS_MatrixFreeEpetraOperator.C \
+  N_LAS_TpetraBlockMatrix.C \
+  N_LAS_TpetraBlockMultiVector.C \
+  N_LAS_TpetraBlockVector.C \
+  N_LAS_TpetraGraph.C \
+  N_LAS_TpetraHelpers.C \
+  N_LAS_TpetraImporter.C \
+  N_LAS_TpetraMatrix.C \
+  N_LAS_TpetraMultiVector.C \
+  N_LAS_TpetraProblem.C \
+  N_LAS_TpetraVector.C \
+  N_LAS_MatrixFreeTpetraOperator.C \
   N_LAS_IfpackPrecond.C \
   N_LAS_ESDirectSolver.C \
   N_LAS_ESSolverFactory.C \
@@ -67,7 +60,7 @@ libLinearAlgebraServices_la_SOURCES = \
   N_LAS_PCESolverFactory.C \
   N_LAS_HBDirectSolver.C \
   N_LAS_HBBlockJacobiPrecond.C \
-  N_LAS_HBBlockJacobiEpetraOperator.C \
+  N_LAS_HBBlockJacobiTpetraOperator.C \
   N_LAS_HBPrecondFactory.C \
   N_LAS_HBSolverFactory.C \
   N_LAS_TrilinosPrecondFactory.C \
@@ -92,7 +85,6 @@ libLinearAlgebraServices_la_SOURCES = \
   N_LAS_System.h \
   N_LAS_SystemHelpers.h \
   N_LAS_Vector.h \
-  N_LAS_TransformTool.h \
   N_LAS_SolverFactory.h \
   N_LAS_TranSolverFactory.h \
   N_LAS_BlockVector.h \
@@ -100,17 +92,17 @@ libLinearAlgebraServices_la_SOURCES = \
   N_LAS_BlockMatrix.h \
   N_LAS_BlockMatrixEntry.h \
   N_LAS_BlockSystemHelpers.h \
-  N_LAS_EpetraBlockMatrix.h \
-  N_LAS_EpetraBlockMultiVector.h \
-  N_LAS_EpetraBlockVector.h \
-  N_LAS_EpetraGraph.h \
-  N_LAS_EpetraHelpers.h \
-  N_LAS_EpetraImporter.h \
-  N_LAS_EpetraMatrix.h \
-  N_LAS_EpetraMultiVector.h \
-  N_LAS_EpetraProblem.h \
-  N_LAS_EpetraVector.h \
-  N_LAS_MatrixFreeEpetraOperator.h \
+  N_LAS_TpetraBlockMatrix.h \
+  N_LAS_TpetraBlockMultiVector.h \
+  N_LAS_TpetraBlockVector.h \
+  N_LAS_TpetraGraph.h \
+  N_LAS_TpetraHelpers.h \
+  N_LAS_TpetraImporter.h \
+  N_LAS_TpetraMatrix.h \
+  N_LAS_TpetraMultiVector.h \
+  N_LAS_TpetraProblem.h \
+  N_LAS_TpetraVector.h \
+  N_LAS_MatrixFreeTpetraOperator.h \
   N_LAS_Operator.h \
   N_LAS_Preconditioner.h \
   N_LAS_NoPrecond.h \
@@ -122,11 +114,11 @@ libLinearAlgebraServices_la_SOURCES = \
   N_LAS_PCESolverFactory.h \
   N_LAS_HBDirectSolver.h \
   N_LAS_HBBlockJacobiPrecond.h \
-  N_LAS_HBBlockJacobiEpetraOperator.h \
+  N_LAS_HBBlockJacobiTpetraOperator.h \
   N_LAS_PrecondFactory.h \
   N_LAS_HBPrecondFactory.h \
   N_LAS_HBSolverFactory.h \
   N_LAS_TrilinosPrecondFactory.h \
   N_LAS_Util.h
 
-libLinearAlgebraServices_la_LIBADD=ksparse/libksparse.la
+libLinearAlgebraServices_la_LIBADD=

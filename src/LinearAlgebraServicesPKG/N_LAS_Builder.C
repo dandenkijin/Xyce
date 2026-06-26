@@ -278,21 +278,25 @@ bool Builder::generateParMaps()
   if( pdsMgr_->getPDSComm()->isSerial() )
   {
     // Copy the soln GID list, since ground will be appended to it.
-    std::vector<int> arrayGIDs = lasQueryUtil_->rowList_GID();
-    const std::vector<int>& arrayStateGIDs = lasQueryUtil_->rowList_StateGID();
-    const std::vector<int>& arrayStoreGIDs = lasQueryUtil_->rowList_StoreGID();
-    const std::vector<int>& arrayLeadCurrentGIDs = lasQueryUtil_->rowList_LeadCurrentGID();
+    std::vector<long long> arrayGIDs = lasQueryUtil_->rowList_GID();
+    const std::vector<long long>& arrayStateGIDs = lasQueryUtil_->rowList_StateGID();
+    const std::vector<long long>& arrayStoreGIDs = lasQueryUtil_->rowList_StoreGID();
+    const std::vector<long long>& arrayLeadCurrentGIDs = lasQueryUtil_->rowList_LeadCurrentGID();
   
-    Parallel::ParMap *solnMap = Parallel::createPDSParMap(numLocalRows, numLocalRows, arrayGIDs, 0, *(pdsMgr_->getPDSComm()));
-    Parallel::ParMap *stateMap = Parallel::createPDSParMap(numLocalStateVars, numLocalStateVars, arrayStateGIDs, 0, *(pdsMgr_->getPDSComm()));
-    Parallel::ParMap *storeMap = Parallel::createPDSParMap(numLocalStoreVars, numLocalStoreVars, arrayStoreGIDs, 0, *(pdsMgr_->getPDSComm()));
-    Parallel::ParMap *leadCurrentMap = Parallel::createPDSParMap(numLocalLeadCurrentVars, numLocalLeadCurrentVars, 
+    long long llNumLocalRows = static_cast<long long>(numLocalRows);
+    long long llNumLocalStateVars = static_cast<long long>(numLocalStateVars);
+    long long llNumLocalStoreVars = static_cast<long long>(numLocalStoreVars);
+    long long llNumLocalLeadCurrentVars = static_cast<long long>(numLocalLeadCurrentVars);
+    Parallel::ParMap *solnMap = Parallel::createPDSParMap(llNumLocalRows, llNumLocalRows, arrayGIDs, 0, *(pdsMgr_->getPDSComm()));
+    Parallel::ParMap *stateMap = Parallel::createPDSParMap(llNumLocalStateVars, llNumLocalStateVars, arrayStateGIDs, 0, *(pdsMgr_->getPDSComm()));
+    Parallel::ParMap *storeMap = Parallel::createPDSParMap(llNumLocalStoreVars, llNumLocalStoreVars, arrayStoreGIDs, 0, *(pdsMgr_->getPDSComm()));
+    Parallel::ParMap *leadCurrentMap = Parallel::createPDSParMap(llNumLocalLeadCurrentVars, llNumLocalLeadCurrentVars, 
                                                              arrayLeadCurrentGIDs, 0, *(pdsMgr_->getPDSComm()));
 
     // Create solution map with ground by appending ground to the end of the arrayGIDs vector.
     arrayGIDs.push_back(-1);
-    numLocalRows++;
-    Parallel::ParMap *overlapGndSolnMap = Parallel::createPDSParMap(numLocalRows, numLocalRows, arrayGIDs, -1, *(pdsMgr_->getPDSComm()));
+    llNumLocalRows++;
+    Parallel::ParMap *overlapGndSolnMap = Parallel::createPDSParMap(llNumLocalRows, llNumLocalRows, arrayGIDs, -1, *(pdsMgr_->getPDSComm()));
 
     // Register serial maps. 
     pdsMgr_->addParallelMap( Parallel::SOLUTION, solnMap );
@@ -307,21 +311,22 @@ bool Builder::generateParMaps()
   else
   {
     // Create solution map, solution overlap map, and solution overlap map with ground nodes.
-    std::vector<int> arrayGIDs = lasQueryUtil_->rowList_GID();
+    std::vector<long long> arrayGIDs = lasQueryUtil_->rowList_GID();
 
-    int numGlobalRows = lasQueryUtil_->numGlobalRows();
-    Parallel::ParMap *solnMap = Parallel::createPDSParMap(numGlobalRows, numLocalRows, arrayGIDs, 0, *(pdsMgr_->getPDSComm()));
+    long long numGlobalRows = static_cast<long long>(lasQueryUtil_->numGlobalRows());
+    long long llNumLocalRows = static_cast<long long>(numLocalRows);
+    Parallel::ParMap *solnMap = Parallel::createPDSParMap(numGlobalRows, llNumLocalRows, arrayGIDs, 0, *(pdsMgr_->getPDSComm()));
 
     int procCnt = pdsMgr_->getPDSComm()->numProc();
     int numExternRows = lasQueryUtil_->numExternRows();
-    int totalRows = numLocalRows + numExternRows;
+    long long totalRows = llNumLocalRows + static_cast<long long>(numExternRows);
 
     int size = lasQueryUtil_->rowList_ExternGID().size();
     for(int i = 0; i < size; ++i)
       arrayGIDs.push_back(lasQueryUtil_->rowList_ExternGID()[i].first);
 
-    int numGlobalExternRows = lasQueryUtil_->numGlobalExternRows();
-    int totalGlobalRows = numGlobalRows + numGlobalExternRows;
+    long long numGlobalExternRows = static_cast<long long>(lasQueryUtil_->numGlobalExternRows());
+    long long totalGlobalRows = numGlobalRows + numGlobalExternRows;
     Parallel::ParMap *overlapSolnMap = Parallel::createPDSParMap(totalGlobalRows, totalRows, arrayGIDs, 0, *(pdsMgr_->getPDSComm()));
 
     arrayGIDs.push_back(-1);
@@ -344,23 +349,26 @@ bool Builder::generateParMaps()
     }
 
     // Create state map.
-    int numGlobalStateVars = lasQueryUtil_->numGlobalStateVars();
-    std::vector<int> arrayStateGIDs = lasQueryUtil_->rowList_StateGID();
-    Parallel::ParMap *stateMap = Parallel::createPDSParMap(numGlobalStateVars, numLocalStateVars, 
+    long long numGlobalStateVars = static_cast<long long>(lasQueryUtil_->numGlobalStateVars());
+    long long llNumLocalStateVars = static_cast<long long>(numLocalStateVars);
+    std::vector<long long> arrayStateGIDs = lasQueryUtil_->rowList_StateGID();
+    Parallel::ParMap *stateMap = Parallel::createPDSParMap(numGlobalStateVars, llNumLocalStateVars, 
                                                        arrayStateGIDs, 0, *(pdsMgr_->getPDSComm()));
     pdsMgr_->addParallelMap( Parallel::STATE, stateMap );
 
     // Create store map.
-    int numGlobalStoreVars = lasQueryUtil_->numGlobalStoreVars();
-    std::vector<int> arrayStoreGIDs = lasQueryUtil_->rowList_StoreGID();
-    Parallel::ParMap *storeMap = Parallel::createPDSParMap(numGlobalStoreVars, numLocalStoreVars, 
+    long long numGlobalStoreVars = static_cast<long long>(lasQueryUtil_->numGlobalStoreVars());
+    long long llNumLocalStoreVars = static_cast<long long>(numLocalStoreVars);
+    std::vector<long long> arrayStoreGIDs = lasQueryUtil_->rowList_StoreGID();
+    Parallel::ParMap *storeMap = Parallel::createPDSParMap(numGlobalStoreVars, llNumLocalStoreVars, 
                                                        arrayStoreGIDs, 0, *(pdsMgr_->getPDSComm()));
     pdsMgr_->addParallelMap( Parallel::STORE, storeMap );
 
     // Create lead current map and lead current overlap map.
-    int numGlobalLeadCurrentVars = lasQueryUtil_->numGlobalLeadCurrentVars();
-    std::vector<int> arrayLeadCurrentGIDs = lasQueryUtil_->rowList_LeadCurrentGID();
-    Parallel::ParMap *leadCurrentMap = Parallel::createPDSParMap(numGlobalLeadCurrentVars, numLocalLeadCurrentVars,
+    long long numGlobalLeadCurrentVars = static_cast<long long>(lasQueryUtil_->numGlobalLeadCurrentVars());
+    long long llNumLocalLeadCurrentVars = static_cast<long long>(numLocalLeadCurrentVars);
+    std::vector<long long> arrayLeadCurrentGIDs = lasQueryUtil_->rowList_LeadCurrentGID();
+    Parallel::ParMap *leadCurrentMap = Parallel::createPDSParMap(numGlobalLeadCurrentVars, llNumLocalLeadCurrentVars,
                                                              arrayLeadCurrentGIDs, 0, *(pdsMgr_->getPDSComm()));
     pdsMgr_->addParallelMap( Parallel::LEADCURRENT, leadCurrentMap );
  
@@ -383,7 +391,7 @@ bool Builder::generateParMaps()
 //-----------------------------------------------------------------------------
 bool Builder::generateGraphs()
 {
-  const std::vector< std::vector<int> > & rcData = lasQueryUtil_->rowList_ColList();
+  const std::vector< std::vector<long long> > & rcData = lasQueryUtil_->rowList_ColList();
   const std::vector<int> & arrayNZs = lasQueryUtil_->rowList_NumNZs();
 
   int numLocalRows_Overlap = rcData.size();

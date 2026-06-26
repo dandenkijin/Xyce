@@ -307,7 +307,7 @@ bool ConductanceExtractor::setup_dIdX_Vectors_ ()
       int rowLength = jacobianMatrixPtr_->getRowLength(iRow);
       int numEntries = rowLength;
       std::vector<double> coeffs(rowLength, 0.0);
-      std::vector<int> colIndices(rowLength, -1);
+      std::vector<long long> colIndices(rowLength, -1);
 
       jacobianMatrixPtr_->getRowCopy
         (iRow, rowLength, numEntries, &coeffs[0], &colIndices[0]);

@@ -62,8 +62,8 @@
 #include <N_UTL_fwd.h>
 #include <N_UTL_HspiceBools.h>
 
-#include <Epetra_Util.h>
 #include <Teuchos_Utils.hpp>
+#include <algorithm>
 
 namespace Xyce {
 namespace Topo {
@@ -217,7 +217,7 @@ std::ostream & operator<< (std::ostream & os, const ParLSUtil & tlsu )
     for( int i = 0; i < tlsu.numLocalRows_; ++i )
     {
       os << tlsu.rowList_GID_[i] << ": ";
-      for( std::vector<int>::const_iterator it_iL = tlsu.rowList_ColList_[i].begin();
+      for( std::vector<long long>::const_iterator it_iL = tlsu.rowList_ColList_[i].begin();
 	  it_iL != tlsu.rowList_ColList_[i].end(); ++it_iL )
         os << (*it_iL) << " ";
       os << std::endl;
@@ -1183,19 +1183,19 @@ bool ParLSUtil::setupNodeGIDs()
   nodeGlobalAccessorPtr->registerExternGIDVector( nodeList_ExternGID_ );
   nodeGlobalAccessorPtr->generateMigrationPlan();
 
-  std::map<int,int> nodeGIDMap;
+  std::map<long long,int> nodeGIDMap;
   std::vector<int>::const_iterator it_nL = nodeList_GID_.begin();
   for( int iSV = 0; it_nL != nodeList_GID_.end(); ++it_nL, ++iSV )
     nodeGIDMap[ *it_nL ] = iSV + baseNodeGID_;
 
-  std::map<int,int> externGIDMap;
+  std::map<long long,int> externGIDMap;
   nodeGlobalAccessorPtr->migrateIntArray( nodeGIDMap, externGIDMap );
   delete nodeGlobalAccessorPtr;
 
   //loop over nodes and reset all GIDs to new lex. ordering
   for (CktNodeList::const_iterator it_cnL = topology_.getOrderedNodeList().begin(), end_cnL = topology_.getOrderedNodeList().end(); it_cnL != end_cnL; ++it_cnL )
   {
-    std::map<int,int>::const_iterator gotGID = nodeGIDMap.find( (*it_cnL)->get_gID() );
+    std::map<long long,int>::const_iterator gotGID = nodeGIDMap.find( (*it_cnL)->get_gID() );
     if( gotGID != nodeGIDMap.end() )
     {
       (*it_cnL)->set_gID( gotGID->second );
@@ -1206,7 +1206,7 @@ bool ParLSUtil::setupNodeGIDs()
     }
     else
     {
-      std::map<int,int>::const_iterator gotExtGID = externGIDMap.find( (*it_cnL)->get_gID() );
+      std::map<long long,int>::const_iterator gotExtGID = externGIDMap.find( (*it_cnL)->get_gID() );
 
       if( gotExtGID != externGIDMap.end() )
       {
@@ -1297,12 +1297,12 @@ bool ParLSUtil::setupSolnAndStateGIDs()
   numGlobalLeadCurrentVars_ = static_cast<int>(tmpVar2);
 
   //Use Global Accessors to get GIDs for boundary/ghost nodes
-  std::map< int,std::vector<int> > rowGIDMap, stateGIDMap;
-  std::map< int,std::vector<int> > externRowGIDMap, externStateGIDMap;
-  std::map< int,std::vector<int> > storeGIDMap;
-  std::map< int,std::vector<int> > externStoreGIDMap;
-  std::map< int,std::vector<int> > leadCurrentGIDMap;
-  std::map< int,std::vector<int> > externLeadCurrentGIDMap;
+  std::map< long long,std::vector<int> > rowGIDMap, stateGIDMap;
+  std::map< long long,std::vector<int> > externRowGIDMap, externStateGIDMap;
+  std::map< long long,std::vector<int> > storeGIDMap;
+  std::map< long long,std::vector<int> > externStoreGIDMap;
+  std::map< long long,std::vector<int> > leadCurrentGIDMap;
+  std::map< long long,std::vector<int> > externLeadCurrentGIDMap;
 
   int currRowLoc = baseRowGID_;
   int currStateLoc = baseStateVarGID_;
@@ -1343,8 +1343,8 @@ bool ParLSUtil::setupSolnAndStateGIDs()
   delete nodeGlobalAccessorPtr;
 
   //calculate number of boundary/ghost soln and state vars
-  std::map< int,std::vector<int> >::iterator iterIVM = externRowGIDMap.begin();
-  std::map< int,std::vector<int> >::iterator endIVM = externRowGIDMap.end();
+  std::map< long long,std::vector<int> >::iterator iterIVM = externRowGIDMap.begin();
+  std::map< long long,std::vector<int> >::iterator endIVM = externRowGIDMap.end();
   numExternRows_ = 0;
   for( ; iterIVM != endIVM; ++iterIVM )
     numExternRows_ += iterIVM->second.size();
@@ -1401,9 +1401,9 @@ void ParLSUtil::generateRowColData()
   //--- add in dep soln var stuff
   if( !topology_.getDepSolnGIDMap().empty() )
   {
-    std::map<int,int> tmpMap;
-    std::map<int,int>::const_iterator iterIIM = topology_.getDepSolnGIDMap().begin();
-    std::map<int,int>::const_iterator endIIM = topology_.getDepSolnGIDMap().end();
+    std::map<long long,int> tmpMap;
+    std::map<long long,int>::const_iterator iterIIM = topology_.getDepSolnGIDMap().begin();
+    std::map<long long,int>::const_iterator endIIM = topology_.getDepSolnGIDMap().end();
     for( ; iterIIM != endIIM; ++iterIIM )
       if( iterIIM->second != procID ) tmpMap.insert( *iterIIM );
 
@@ -1457,14 +1457,21 @@ void ParLSUtil::generateRowColData()
       PIDs[i] = rowList_ExternGID_[i].second;
     }
 
-    Epetra_Util Util;
-    int ** listPtr = new int *[1];
-    listPtr[0] = &externGIDs[0];
-    Util.Sort( true, numExternRows_, &PIDs[0], 0, 0, 1, listPtr );
-    delete [] listPtr;
+    // Sort externGIDs by PIDs using std::sort with a paired vector
+    std::vector<std::pair<int,int>> pairedGIDsPIDs(numExternRows_);
+    for (int i = 0; i < numExternRows_; ++i)
+      pairedGIDsPIDs[i] = std::make_pair(externGIDs[i], PIDs[i]);
+    std::sort(pairedGIDsPIDs.begin(), pairedGIDsPIDs.end(),
+              [](const std::pair<int,int> &a, const std::pair<int,int> &b) {
+                return a.second < b.second;
+              });
+    for (int i = 0; i < numExternRows_; ++i) {
+      externGIDs[i] = pairedGIDsPIDs[i].first;
+      PIDs[i] = pairedGIDsPIDs[i].second;
+    }
 
     for( int i = 0; i < numExternRows_; ++i )
-      rowList_ExternGID_[i] = std::pair<int,int>( externGIDs[i], PIDs[i] );
+      rowList_ExternGID_[i] = std::pair<long long,long long>( externGIDs[i], PIDs[i] );
   }
 
   if (DEBUG_TOPOLOGY)

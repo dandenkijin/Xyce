@@ -7,10 +7,10 @@ target_sources(XyceLib PRIVATE
       N_PDS_MPI.C
       N_PDS_Manager.C
       N_PDS_ParallelMachine.C
-      N_PDS_EpetraMPIComm.C 
-      N_PDS_EpetraSerialComm.C 
-      N_PDS_EpetraHelpers.C 
-      N_PDS_EpetraParMap.C
+      N_PDS_TpetraMPIComm.C 
+      N_PDS_TpetraSerialComm.C 
+      N_PDS_TpetraParMap.C
+      N_PDS_TpetraHelpers.C
       N_PDS_Node.C  )
 
 # add header files to project

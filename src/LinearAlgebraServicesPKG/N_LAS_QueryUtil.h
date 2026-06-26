@@ -104,20 +104,20 @@ public:
   virtual int numGlobalNZs() const = 0;
   virtual int numLocalNZs() const { return numGlobalNZs(); }
 
-  virtual const std::vector<int> & rowList_GID() const = 0;
-  virtual const std::vector< std::pair<int,int> > & rowList_ExternGID() const
+  virtual const std::vector<long long> & rowList_GID() const = 0;
+  virtual const std::vector< std::pair<long long,long long> > & rowList_ExternGID() const
   {
-    static std::vector< std::pair<int,int> > dummy;
+    static std::vector< std::pair<long long,long long> > dummy;
     return dummy;
   }
 
-  virtual const std::vector<int> & rowList_StateGID() const = 0;
-  virtual const std::vector<int> & rowList_StoreGID() const = 0;
-  virtual const std::vector<int> & rowList_LeadCurrentGID() const = 0;
+  virtual const std::vector<long long> & rowList_StateGID() const = 0;
+  virtual const std::vector<long long> & rowList_StoreGID() const = 0;
+  virtual const std::vector<long long> & rowList_LeadCurrentGID() const = 0;
   
   virtual const std::vector<int> & rowList_NumNZs() const = 0;
 
-  virtual const std::vector< std::vector<int> > & rowList_ColList() const = 0;
+  virtual const std::vector< std::vector<long long> > & rowList_ColList() const = 0;
 
   virtual const std::vector<int> & vnodeGIDVec() const = 0;
 

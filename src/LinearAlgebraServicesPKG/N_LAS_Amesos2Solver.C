@@ -25,7 +25,7 @@
 //
 // Purpose        : Amesos2 direct solver wrapper
 //
-// Special Notes  :
+// Special Notes  : Migrated from Epetra to Tpetra types for Trilinos 17.x compatibility.
 //
 // Creator        : Robert Hoekstra, SNL, Parallel Computational Sciences
 //
@@ -46,12 +46,6 @@
 // ---------- Standard Includes ----------
 #include <sstream>
 
-#include <Epetra_LinearProblem.h>
-#include <Epetra_MultiVector.h>
-#include <Epetra_CrsMatrix.h>
-#include <Epetra_Export.h>
-#include <Epetra_Map.h>
-
 // ---------- Xyce Includes ----------
 
 #include <N_UTL_fwd.h>
@@ -61,17 +55,31 @@
 #include <N_LAS_Problem.h>
 #include <N_LAS_Matrix.h>
 #include <N_LAS_MultiVector.h>
-#include <N_LAS_EpetraProblem.h>
-#include <N_LAS_EpetraHelpers.h>
-#include <N_LAS_TransformTool.h>
+#include <N_LAS_TpetraProblem.h>
+#include <N_LAS_TpetraMultiVector.h>
+#include <N_LAS_TpetraVector.h>
 #include <N_UTL_FeatureTest.h>
 #include <N_UTL_OptionBlock.h>
 #include <N_UTL_Timer.h>
 
 #include <Teuchos_Utils.hpp>
 
+// ---------- Trilinos Includes ----------
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Operator.hpp>
+
 namespace Xyce {
 namespace Linear {
+
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraMultiVector = Tpetra::MultiVector<Scalar, LO, GO, Node>;
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar, LO, GO, Node>;
+using TpetraOperator = Tpetra::Operator<Scalar, LO, GO, Node>;
 
 //-----------------------------------------------------------------------------
 // Function      : Amesos2Solver::Amesos2Solver
@@ -90,12 +98,22 @@ Amesos2Solver::Amesos2Solver(
     outputLS_(0),
     outputBaseLS_(0),
     outputFailedLS_(0),
-    tProblem_(0),
     options_( new Util::OptionBlock( options ) ),
     timer_( new Util::Timer() )
 {
-  EpetraProblem& eprob = dynamic_cast<EpetraProblem&>(lasProblem_);
-  problem_ = &(eprob.epetraObj());
+  TpetraProblem& eprob = dynamic_cast<TpetraProblem&>(lasProblem_);
+  problem_ = Teuchos::rcpFromRef(eprob.tpetraObj());
+
+  // Extract Tpetra::CrsMatrix for Amesos2 directly from TpetraProblem.
+  // TpetraProblem stores tpetraCrsMatrix_ separately, so we can avoid
+  // a dynamic_cast through virtual inheritance from Tpetra::Operator*
+  // to Tpetra::CrsMatrix*, which is unreliable across compilers.
+  tpetraMatrix_ = Teuchos::rcp_const_cast<TpetraCrsMatrix>(
+      Teuchos::rcpFromRef(eprob.tpetraCrsMatrixObj()));
+  if (tpetraMatrix_.is_null()) {
+    Report::DevelFatal0()
+      << "Amesos2Solver::init() - tpetraCrsMatrixObj() returned null!";
+  }
 
   setOptions( options );
 }
@@ -124,8 +142,6 @@ Amesos2Solver::~Amesos2Solver()
 //-----------------------------------------------------------------------------
 bool Amesos2Solver::setOptions( const Util::OptionBlock & OB )
 {
-  bool foundAMD = false, foundPartition = false, foundSingleton = false;
-  
   for( Util::ParamList::const_iterator it_tpL = OB.begin();
          it_tpL != OB.end(); ++it_tpL )
   {
@@ -136,31 +152,10 @@ bool Amesos2Solver::setOptions( const Util::OptionBlock & OB )
     if( tag == "OUTPUT_BASE_LS" ) outputBaseLS_ = it_tpL->getImmutableValue<int>();
 
     if( tag == "OUTPUT_FAILED_LS" ) outputFailedLS_ = it_tpL->getImmutableValue<int>();
-
-    if( tag == "TR_AMD" ) foundAMD = true;
-  
-    if( tag == "TR_PARTITION" ) foundPartition = true;
-  
-    if( tag == "TR_SINGLETON_FILTER" ) foundSingleton = true;
   }
 
   if( options_ ) delete options_;
   options_ = new Util::OptionBlock( OB );
-
-  // Unless the user set these options, they should not be used in the transforms for serial
-  // or parallel runs.
-  if ( !foundAMD )
-    options_->addParam(Util::Param("TR_amd", 0));
-  if ( !foundPartition )
-    options_->addParam(Util::Param("TR_partition", 0));
-  if ( !foundSingleton )
-    options_->addParam(Util::Param("TR_singleton_filter", 0));
-
-#ifdef Xyce_PARALLEL_MPI
-  options_->addParam(Util::Param("TR_reindex", 1));
-#endif
-
-  if( Teuchos::is_null(transform_) ) transform_ = TransformTool()( *options_ );
 
   return true;
 }
@@ -168,7 +163,8 @@ bool Amesos2Solver::setOptions( const Util::OptionBlock & OB )
 //-----------------------------------------------------------------------------
 // Function      : Amesos2Solver::doSolve
 // Purpose       :
-// Special Notes :
+// Special Notes : Migrated to use Tpetra types directly. TransformTool has been
+//                 eliminated; BTF/AMD reordering is handled internally by Amesos2.
 // Scope         : Public
 // Creator       : Robert Hoekstra, SNL, Parallel Computational Sciences
 // Creation Date : 05/20/04
@@ -180,24 +176,29 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
 
   int linearStatus = 0;
 
-  // The Epetra_LinearProblem, prob, is the linear system being solved.
-  // It will point to either the original linear system or transformed system.
-  Epetra_LinearProblem * prob = problem_;
+  // Get Tpetra MultiVector objects for the linear system from lasProblem_.
+  // The TpetraMultiVector wrapper provides tpetraObj() to access the underlying
+  // Tpetra::MultiVector.
+  const TpetraVectorAccess* e_lhs =
+    dynamic_cast<const TpetraVectorAccess*>(lasProblem_.getLHS());
+  const TpetraVectorAccess* e_rhs =
+    dynamic_cast<const TpetraVectorAccess*>(lasProblem_.getRHS());
 
-  if( !Teuchos::is_null(transform_) )
-  {
-    if( !tProblem_ )
-      tProblem_ = &((*transform_)( *problem_ ));
-    prob = tProblem_;
-    transform_->fwd();
+  if (!e_lhs || !e_rhs) {
+    Report::DevelFatal0()
+      << "Amesos2Solver::doSolve() - LHS/RHS vectors are not TpetraMultiVector instances!";
+    return -1;
   }
+
+  const TpetraMultiVector& tpetraX = e_lhs->tpetraObj();
+  const TpetraMultiVector& tpetraB = e_rhs->tpetraObj();
 
   // Output the linear system to a Matrix Market file every outputLS_ calls if outputLS_ > 0
   static int failure_number = 0, file_number = 1, base_file_number = 1;
   if (outputLS_) {
     if (!(file_number % outputLS_)) {
       if (!reuse_factors) {
-        Xyce::Linear::writeToFile( *prob, "Transformed", file_number, (file_number == 1) );
+        Xyce::Linear::writeToFile( *problem_, "Transformed", file_number, (file_number == 1) );
       }
     }
     // file_number++;  This will be incremented after the solution vector is written to file.
@@ -211,12 +212,6 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
     // base_file_number++;  This will be incremented after the solution vector is written to file.
   }
 
-  // Set the traceback mode in Epetra so it prints out warnings
-  if (DEBUG_LINEAR)
-    dynamic_cast<Epetra_CrsMatrix*>(prob->GetMatrix())->SetTracebackMode( 2 );
-  else
-    dynamic_cast<Epetra_CrsMatrix*>(prob->GetMatrix())->SetTracebackMode( 0 );
-
   if( Teuchos::is_null( solver_ ) )
   {
     Teuchos::ParameterList amesos2_params("Amesos2");
@@ -226,42 +221,36 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
       //amesos2_params.sublist("ShyLUBasker").set("pivot", true);
       //amesos2_params.sublist("ShyLUBasker").set("realloc", true);
       //amesos2_params.sublist("ShyLUBasker").set("verbose", false );
-    } 
+    }
 
 #ifdef Xyce_AMESOS2_SHYLUBASKER
     if (type_ == "SHYLU_BASKER") {
-
-      solver_ = Amesos2::create<Epetra_CrsMatrix,Epetra_MultiVector>("ShyLUBasker", 
-                                                                     Teuchos::rcp(dynamic_cast<Epetra_CrsMatrix*>(prob->GetMatrix()),false));
-
+      solver_ = Amesos2::create<TpetraCrsMatrix,TpetraMultiVector>("ShyLUBasker",
+                                                                     tpetraMatrix_);
     }
 #endif
 #ifdef Xyce_AMESOS2_BASKER
     else if (type_ == "BASKER") {
-
-      solver_ = Amesos2::create<Epetra_CrsMatrix,Epetra_MultiVector>("Basker", 
-                                                                     Teuchos::rcp(dynamic_cast<Epetra_CrsMatrix*>(prob->GetMatrix()),false));
-
+      solver_ = Amesos2::create<TpetraCrsMatrix,TpetraMultiVector>("Basker",
+                                                                     tpetraMatrix_);
     }
 #endif
 #ifdef Xyce_AMESOS2_KLU2
     else if (type_ == "KLU2") {
-      
-      solver_ = Amesos2::create<Epetra_CrsMatrix,Epetra_MultiVector>("klu2", 
-                                                                     Teuchos::rcp(dynamic_cast<Epetra_CrsMatrix*>(prob->GetMatrix()),false));
+      solver_ = Amesos2::create<TpetraCrsMatrix,TpetraMultiVector>("klu2",
+                                                                     tpetraMatrix_);
     }
 #endif
     else {
       Report::DevelFatal0()
         << "Unknown or Unavailable Linear Solver: " << type_;
- 
     }
 
     solver_->setParameters( rcpFromRef(amesos2_params) );
 
     double begSymTime = timer_->elapsedTime();
 
-    try 
+    try
     {
       // Perform symbolic factorization and check return value for failure
       solver_->symbolicFactorization();
@@ -276,15 +265,15 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
       solver_ = Teuchos::null;
 
       // Inform user that singular matrix was found and linear solve has failed.
-      Report::UserWarning0() 
+      Report::UserWarning0()
         << "Symbolically singular matrix found by Amesos2, returning zero solution to nonlinear solver!";
 
       // Put zeros in the solution since Amesos2 was not able to solve this problem
-      prob->GetLHS()->PutScalar( 0.0 );
+      lasProblem_.getLHS()->putScalar( 0.0 );
       // Output the singular linear system to a Matrix Market file if outputFailedLS_ > 0
       if (outputFailedLS_) {
         failure_number++;
-        Xyce::Linear::writeToFile( *prob, "Failed", failure_number, (failure_number == 1) );
+        Xyce::Linear::writeToFile( *problem_, "Failed", failure_number, (failure_number == 1) );
       }
 
       return linearStatus;  // return the actual status (see bug 414 SON)
@@ -312,11 +301,11 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
   }
 
 
-  if( !reuse_factors ) 
+  if( !reuse_factors )
   {
     double begNumTime = timer_->elapsedTime();
 
-    try 
+    try
     {
       solver_->numericFactorization();
       if (VERBOSE_LINEAR)
@@ -324,7 +313,7 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
         double endNumTime = timer_->elapsedTime();
         Xyce::dout() << "  Amesos2 (" << type_ << ") Numeric Factorization Time: "
                      << (endNumTime - begNumTime) << std::endl;
-      }  
+      }
     }
     catch (std::runtime_error& e)
     {
@@ -334,19 +323,19 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
       }
       linearStatus = -1;
     }
- 
+
     if (linearStatus != 0) {
 
       // Inform user that singular matrix was found and linear solve has failed.
-      Report::UserWarning0() 
+      Report::UserWarning0()
         << "Numerically singular matrix found by Amesos2, returning zero solution to nonlinear solver!";
 
       // Put zeros in the solution since Amesos2 was not able to solve this problem
-      prob->GetLHS()->PutScalar( 0.0 );
+      lasProblem_.getLHS()->putScalar( 0.0 );
       // Output the singular linear system to a Matrix Market file if outputFailedLS_ > 0
       if (outputFailedLS_) {
         failure_number++;
-        Xyce::Linear::writeToFile( *prob, "Failed", failure_number, (failure_number == 1) );
+        Xyce::Linear::writeToFile( *problem_, "Failed", failure_number, (failure_number == 1) );
       }
 
       return linearStatus;  // return the actual status (see bug 414 SON)
@@ -356,7 +345,14 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
   // Perform linear solve using factorization
   double begSolveTime = timer_->elapsedTime();
 
-  solver_->solve( prob->GetLHS(), prob->GetRHS() );
+  // Amesos2 solve with Tpetra MultiVector objects.
+  // Note: Amesos2's solve() takes raw pointers: solve(X*, const B*)
+  // and modifies X in-place with the solution.
+  {
+    TpetraMultiVector* X = const_cast<TpetraMultiVector*>(&tpetraX);
+    const TpetraMultiVector* B = &tpetraB;
+    solver_->solve(X, B);
+  }
 
   double endSolveTime = timer_->elapsedTime();
 
@@ -368,17 +364,19 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
 
   if (DEBUG_LINEAR)
   {
-    int numrhs = prob->GetLHS()->NumVectors();
+    int numrhs = tpetraX.getNumVectors();
     std::vector<double> resNorm(numrhs,0.0), xNorm(numrhs,0.0), bNorm(numrhs,0.0);
-    Epetra_MultiVector res( prob->GetLHS()->Map(), prob->GetLHS()->NumVectors() );
-    bool oldTrans = prob->GetOperator()->UseTranspose();
-    prob->GetOperator()->SetUseTranspose( transpose );
-    prob->GetOperator()->Apply( *(prob->GetLHS()), res );
-    prob->GetOperator()->SetUseTranspose( false );
-    res.Update( 1.0, *(prob->GetRHS()), -1.0 );
-    res.Norm2( &resNorm[0] );
-    prob->GetRHS()->Norm2( &bNorm[0] );
-    prob->GetLHS()->Norm2( &xNorm[0] );
+
+    // Compute residual: res = A*x - b
+    Teuchos::RCP<TpetraMultiVector> res = Teuchos::rcp(new TpetraMultiVector(tpetraX.getMap(), numrhs));
+    Teuchos::RCP<TpetraOperator> tpetraOp = problem_;
+    tpetraOp->apply(tpetraX, *res);
+    res->update(1.0, tpetraB, -1.0);
+
+    res->norm2(Teuchos::arrayViewFromVector(resNorm));
+    tpetraB.norm2(Teuchos::arrayViewFromVector(bNorm));
+    tpetraX.norm2(Teuchos::arrayViewFromVector(xNorm));
+
     Xyce::lout() << "Linear System Residual (AMESOS_" << type_ << "): " << std::endl;
     for (int i=0; i<numrhs; i++)
     {
@@ -402,15 +400,12 @@ int Amesos2Solver::doSolve( bool reuse_factors, bool transpose )
     solver_->setParameters( rcpFromRef(amesos2_params) );
   }
 
-  if( transform_.get() ) transform_->rvs();
-
   // Output computed solution vectors, if requested.
   if (outputLS_) {
     if (!(file_number % outputLS_)) {
-      Teuchos::RCP<Problem> las_prob = Teuchos::rcp( new EpetraProblem( Teuchos::rcp( problem_, false ) ) );
       std::stringstream file_name("");
       file_name << "Transformed_Soln" << file_number << ".mm";
-      las_prob->getLHS()->writeToFile( file_name.str().c_str(), false, true );
+      lasProblem_.getLHS()->writeToFile( file_name.str().c_str(), false, true );
     }
   }
   file_number++;

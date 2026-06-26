@@ -22,7 +22,7 @@
 
 //-------------------------------------------------------------------------
 //
-// Purpose       : Implementation of the Epetra_Operator interface to define
+// Purpose       : Implementation of the Tpetra::Operator interface to define
 //                 inv(A)*B, where inv(A) is computed by Amesos.
 // Special Notes :
 //
@@ -48,10 +48,10 @@
 #include <N_LAS_MOROperators.h>
 #include <N_LAS_Problem.h>
 
-#include <N_LAS_EpetraProblem.h>
-#include <N_LAS_EpetraMatrix.h>
-#include <N_LAS_EpetraMultiVector.h>
-#include <N_PDS_EpetraParMap.h>
+#include <N_LAS_TpetraProblem.h>
+#include <N_LAS_TpetraMatrix.h>
+#include <N_LAS_TpetraMultiVector.h>
+#include <N_PDS_TpetraParMap.h>
 
 // ----------  Other Includes   ----------
 
@@ -60,19 +60,20 @@
 #include <BelosDGKSOrthoManager.hpp>
 #include <BelosStatusTestMaxIters.hpp>
 #include <BelosOutputManager.hpp>
-#include <BelosEpetraAdapter.hpp>
+#include <BelosTpetraAdapter.hpp>
 
-#include <Epetra_MultiVector.h>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Operator.hpp>
 
 namespace Xyce {
 namespace Linear {
 
 //-----------------------------------------------------------------------------
 // Function      : MORGenOp::MORGenOp
-// Purpose       : Constructor 
+// Purpose       : Constructor
 // Special Notes :
 // Scope         : Public
-// Creator       : Heidi Thornquist, SNL 
+// Creator       : Heidi Thornquist, SNL
 // Creation Date : 06/04/12
 //-----------------------------------------------------------------------------
 MORGenOp::MORGenOp( const Teuchos::RCP<Linear::Solver>& solver,
@@ -83,15 +84,14 @@ MORGenOp::MORGenOp( const Teuchos::RCP<Linear::Solver>& solver,
     solver_(solver)
 {
   Linear::Matrix& lasMatrix = const_cast<Linear::Matrix&>( *B );
-  B_ = Teuchos::rcp( &((dynamic_cast<EpetraMatrix&>(lasMatrix)).epetraObj()), false );
+  B_ = Teuchos::rcp_dynamic_cast<TpetraOperator>(
+    Teuchos::rcpFromRef(dynamic_cast<TpetraMatrix&>(lasMatrix).tpetraObj()));
 
   Linear::Problem& lasProblem = const_cast<Linear::Problem&>( solver->getProblem() );
-  problem_ = Teuchos::rcp( &((dynamic_cast<EpetraProblem&>(lasProblem)).epetraObj()), false );
+  problem_ = Teuchos::rcp_dynamic_cast<TpetraProblem>(Teuchos::rcpFromRef(lasProblem));
 
-  if ( B_->UseTranspose() )
-    B_->SetUseTranspose(!useTranspose);
-  else
-    B_->SetUseTranspose(useTranspose);
+  // Tpetra::Operator does not support useTranspose()/setUseTranspose()
+  // The transpose state is managed via the apply() mode parameter
 }
 
 //-----------------------------------------------------------------------------
@@ -99,44 +99,49 @@ MORGenOp::MORGenOp( const Teuchos::RCP<Linear::Solver>& solver,
 // Purpose       : Applies the operator inv(A)*B*X = Y
 // Special Notes :
 // Scope         : Public
-// Creator       : Heidi Thornquist, SNL 
+// Creator       : Heidi Thornquist, SNL
 // Creation Date : 06/04/12
 //-----------------------------------------------------------------------------
-int MORGenOp::Apply(const Epetra_MultiVector& X, Epetra_MultiVector& Y ) const
-{ 
-  if (!useTranspose_) {
+void MORGenOp::apply(const TpetraMultiVector& X, TpetraMultiVector& Y,
+                       Teuchos::ETransp mode, Scalar alpha, Scalar beta) const
+{
+  // Get Tpetra vectors from the problem — used in both modes
+  TpetraMultiVector* tpetraRHS = &dynamic_cast<TpetraMultiVecImpl*>(problem_->getRHS())->tpetraObj();
+  TpetraMultiVector* tpetraLHS = &dynamic_cast<TpetraMultiVecImpl*>(problem_->getLHS())->tpetraObj();
 
-    // Storage for B*X 
-    Epetra_MultiVector BX(X.Map(),X.NumVectors());
+  if (mode == Teuchos::NO_TRANS) {
+
+    // Storage for B*X
+    TpetraMultiVector BX(X.getMap(),X.getNumVectors());
 
     // Apply B*X
-    B_->Apply(X, BX);
-    Y.PutScalar(0.0);
-
-    // Set the LHS and RHS
-    problem_->SetRHS(&BX);
-    problem_->SetLHS(&Y);
+    B_->apply(X, BX, Teuchos::NO_TRANS, 1.0, 0.0);
+    Y.putScalar(0.0);
 
     // Solve the linear system A*Y = BX
+    // Copy BX into the problem's RHS and zero the LHS
+    tpetraRHS->update(1.0, BX, 0.0);
+    tpetraLHS->putScalar(0.0);
+
     solver_->solve( reuseFactors_ );
+
+    // Copy the solution from the problem's LHS into Y
+    Y.update(1.0, *tpetraLHS, 0.0);
   }
   else {
     // Storage for A^{-T}*X
-    Epetra_MultiVector ATX(X.Map(),X.NumVectors());
-    Epetra_MultiVector tmpX = const_cast<Epetra_MultiVector&>(X);
+    TpetraMultiVector ATX(X.getMap(),X.getNumVectors());
+    TpetraMultiVector tmpX = X;
 
-    // Set the LHS and RHS
-    problem_->SetRHS(&tmpX);
-    problem_->SetLHS(&ATX);
+    // Solve the linear system A^T*ATX = X
+    tpetraRHS->update(1.0, tmpX, 0.0);
+    tpetraLHS->putScalar(0.0);
 
-    // Solve the linear system A^T*Y = X 
     solver_->solveTranspose( reuseFactors_ );
 
     // Apply B*ATX
-    B_->Apply(ATX, Y);
+    B_->apply(ATX, Y, Teuchos::NO_TRANS, 1.0, 0.0);
   }
-  
-  return 0;
 }
 
 // Generate basis vectors for K(inv(G + s0*C)*C, R), where Op = inv(G + s0*C)*C
@@ -150,8 +155,8 @@ Teuchos::RCP<const Linear::MultiVector> createKrylovBasis( const Teuchos::RCP<Li
 
   // Helpful typedefs for the templates
   typedef double                            ST;
-  typedef Epetra_MultiVector                MV;
-  typedef Epetra_Operator                   OP;
+  typedef TpetraMultiVector                 MV;
+  typedef TpetraOperator                    OP;
   typedef Belos::MultiVecTraits<ST,MV>      MVT;
 
   // Output manager.
@@ -166,11 +171,11 @@ Teuchos::RCP<const Linear::MultiVector> createKrylovBasis( const Teuchos::RCP<Li
   // Linear Problem.
 
   // Reuse R.  We need the basis vectors for K(inv(G + s0*C)*C, R)
-  Teuchos::RCP<Linear::EpetraMultiVector> EMV = Teuchos::rcp_dynamic_cast<Linear::EpetraMultiVector>( R );
-  Linear::EpetraMultiVector temp( *(R->pmap()), blockSize );
+  Teuchos::RCP<TpetraMultiVecImpl> EMV = Teuchos::rcp_dynamic_cast<TpetraMultiVecImpl>( R );
+  TpetraMultiVecImpl temp( *(R->pmap()), blockSize );
   Belos::LinearProblem<ST, MV, OP > problem( Op,
-                                             Teuchos::rcp( &temp.epetraObj(), false ),
-                                             Teuchos::rcp( &EMV->epetraObj(), false ));
+                                             Teuchos::rcp( &temp.tpetraObj(), false ),
+                                             Teuchos::rcp( &EMV->tpetraObj(), false ));
   problem.setProblem();
 
   // Create parameter list.
@@ -190,7 +195,7 @@ Teuchos::RCP<const Linear::MultiVector> createKrylovBasis( const Teuchos::RCP<Li
     = Teuchos::rcp( new Teuchos::SerialDenseMatrix<int,ST>( blockSize, blockSize) );
 
   // Orthonormalize the Krylov kernel vectors V
-  Teuchos::RCP<MV> V = Teuchos::rcp( new Epetra_MultiVector( EMV->epetraObj() ) );
+  Teuchos::RCP<MV> V = Teuchos::rcp( new TpetraMultiVector( EMV->tpetraObj() ) );
   orthoMgr.normalize( *V, z );
 
   // Set the new state and initialize the solver to use R as the kernel vectors.
@@ -215,35 +220,33 @@ Teuchos::RCP<const Linear::MultiVector> createKrylovBasis( const Teuchos::RCP<Li
   Belos::GmresIterationState<ST,MV> newState = krylovIter.getState();
 
   // Return a copy of the Krylov vectors
-  Epetra_MultiVector* copyV = new Epetra_MultiVector( *(newState.V) );
-  Teuchos::RCP<const Linear::MultiVector> retV = 
-    Teuchos::rcp( new Linear::EpetraMultiVector( copyV, true ) );
+  TpetraMultiVector* copyV = new TpetraMultiVector( *(newState.V) );
+  Teuchos::RCP<const Linear::MultiVector> retV =
+    Teuchos::rcp( new TpetraMultiVecImpl( copyV, true ) );
 
   return retV;
 }
 
 Linear::MultiVector* cloneView( Linear::MultiVector* V, int k )
 {
-  // Cast to an Epetra-aware object
-  Linear::EpetraMultiVector* EMV = dynamic_cast<Linear::EpetraMultiVector *>( V );
+  // Cast to a Tpetra-aware object
+  TpetraMultiVecImpl* EMV = dynamic_cast<TpetraMultiVecImpl*>( V );
 
-  std::vector<int> indices(k);
-  for (int i=0; i<k; ++i) { indices[i] = i; }
-
-  Linear::EpetraMultiVector* newV =  new Linear::EpetraMultiVector( new Epetra_MultiVector( View, EMV->epetraObj(), &indices[0], k), true );
+  // Create a new multivector with k columns from the same map
+  TpetraMultiVecImpl* newV = new TpetraMultiVecImpl(
+    new TpetraMultiVector( EMV->tpetraObj().getMap(), (size_t)k ), true );
 
   return newV;
 }
 
 const Linear::MultiVector* cloneView( const Linear::MultiVector* V, int k )
 {
-  // Cast to an Epetra-aware object
-  const Linear::EpetraMultiVector* EMV = dynamic_cast<const Linear::EpetraMultiVector *>( V );
+  // Cast to a Tpetra-aware object
+  const TpetraMultiVecImpl* EMV = dynamic_cast<const TpetraMultiVecImpl*>( V );
 
-  std::vector<int> indices(k);
-  for (int i=0; i<k; ++i) { indices[i] = i; }
-
-  const Linear::EpetraMultiVector* newV =  new Linear::EpetraMultiVector( new Epetra_MultiVector( View, EMV->epetraObj(), &indices[0], k), true );
+  // Create a new multivector with k columns
+  const TpetraMultiVecImpl* newV = new TpetraMultiVecImpl(
+    new TpetraMultiVector( EMV->tpetraObj().getMap(), k ), true );
 
   return newV;
 }
@@ -251,27 +254,36 @@ const Linear::MultiVector* cloneView( const Linear::MultiVector* V, int k )
 Linear::MultiVector* transferSDMtoMV( Parallel::ParMap& sdm_map, Teuchos::SerialDenseMatrix<int, double>& sdm )
 {
   // Create a multivector with the SerialDenseMatrix and ParMap
-  Parallel::EpetraParMap& e_mapPtr = dynamic_cast<Parallel::EpetraParMap&>( sdm_map );
+  Parallel::TpetraParMap& t_mapPtr = dynamic_cast<Parallel::TpetraParMap&>( sdm_map );
 
-  Epetra_MultiVector* new_eMV = new Epetra_MultiVector( View, *(e_mapPtr.petraMap()), sdm.values(), sdm.stride(), sdm.numCols() );
-  Linear::EpetraMultiVector* newMV = new Linear::EpetraMultiVector( new_eMV, true );
+  Teuchos::RCP<const TpetraMap> tpetraMap = t_mapPtr.tpetraMap();
+  int numCols = sdm.numCols();
+  TpetraMultiVector* new_eMV = new TpetraMultiVector(tpetraMap, numCols);
+  // Copy data from SerialDenseMatrix into the multivector
+  for (int col = 0; col < numCols; ++col) {
+    Teuchos::ArrayRCP<Scalar> colView = new_eMV->getDataNonConst(col);
+    for (int row = 0; row < sdm.stride(); ++row) {
+      colView[row] = sdm(row, col);
+    }
+  }
+  TpetraMultiVecImpl* newMV = new TpetraMultiVecImpl( new_eMV, true );
 
   return newMV;
 }
 
 // Perform V'*W
-void blockDotProduct( const Linear::MultiVector& V, const Linear::MultiVector& W, 
+void blockDotProduct( const Linear::MultiVector& V, const Linear::MultiVector& W,
                       Teuchos::SerialDenseMatrix<int,double>& result )
 {
-  const Linear::EpetraMultiVector& eV = dynamic_cast<const Linear::EpetraMultiVector&>(V);
-  const Linear::EpetraMultiVector& eW = dynamic_cast<const Linear::EpetraMultiVector&>(W);
+  const TpetraMultiVecImpl& eV = dynamic_cast<const TpetraMultiVecImpl&>(V);
+  const TpetraMultiVecImpl& eW = dynamic_cast<const TpetraMultiVecImpl&>(W);
 
   // Helpful typedefs for the templates
   typedef double                            ST;
-  typedef Epetra_MultiVector                MV;
+  typedef TpetraMultiVector                 MV;
   typedef Belos::MultiVecTraits<ST,MV>      MVT;
 
-  MVT::MvTransMv( 1.0, eV.epetraObj(), eW.epetraObj(), result );
+  MVT::MvTransMv( 1.0, eV.tpetraObj(), eW.tpetraObj(), result );
 }
 
 } // namespace Linear

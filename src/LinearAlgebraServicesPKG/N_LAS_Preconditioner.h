@@ -46,10 +46,25 @@
 
 // ---------- Trilinos Includes ----------
 
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
 #include <Teuchos_RCP.hpp>
 #include <Teuchos_Describable.hpp>
+#include <Tpetra_Operator.hpp>
 
-class Epetra_Operator;
+namespace Xyce {
+namespace Linear {
+
+// Tpetra type traits for Xyce
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraOperator = Tpetra::Operator<Scalar,LO, GO, Node>;
+
+} // namespace Linear
+} // namespace Xyce
 
 namespace Xyce {
 namespace Linear {
@@ -90,8 +105,8 @@ public:
   // Apply the preconditioner; y = M*x.
   virtual int apply( MultiVector & x, MultiVector & y ) = 0;
 
-  // Return the preconditioner as an Epetra_Operator object.
-  virtual Teuchos::RCP<Epetra_Operator> epetraObj() = 0;
+  // Return the preconditioner as a Tpetra::Operator object.
+  virtual Teuchos::RCP<TpetraOperator> tpetraObj() = 0;
 
 private:
 

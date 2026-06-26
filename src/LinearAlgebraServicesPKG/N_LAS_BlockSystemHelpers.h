@@ -90,7 +90,7 @@ BlockMatrix* createBlockMatrix( int size,
 // Creator       : Heidi Thornquist, SNL, Electrical Systems Modeling
 // Creation Date : 10/8/13
 //-----------------------------------------------------------------------------
-int generateOffset( const Parallel::ParMap& baseMap );
+long long generateOffset( const Parallel::ParMap& baseMap );
 
 //-----------------------------------------------------------------------------
 // Function      : createBlockParMaps
@@ -112,7 +112,7 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps2( int numBlocks,
 // Creation Date : 6/22/11
 //-----------------------------------------------------------------------------
 Teuchos::RCP<Parallel::ParMap> createBlockParMap( int numBlocks, const Parallel::ParMap& pmap,
-                                              int augmentRows=0, std::vector<int>* augmentedGIDs = 0,
+                                              int augmentRows=0, std::vector<long long>* augmentedGIDs = 0,
                                               int offset = -1 );
 
 //-----------------------------------------------------------------------------

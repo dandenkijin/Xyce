@@ -61,10 +61,10 @@
 
 message(STATUS "Looking for Trilinos\n"
   "   Required packages:\n"
-  "        Amesos Epetra EpetraExt Ifpack NOX Teuchos Sacado\n"
-  "        Triutils AztecOO Belos TrilinosCouplings\n"
+  "        Amesos2 Belos Ifpack2 MueLu NOX Teuchos Sacado\n"
+  "        Tpetra Thyra Stratimikos ShyLU_Node TrilinosCouplings Zoltan2Core\n"
   "   Optional packages:\n"
-  "        Isorropia Zoltan ShyLU ShyLU_DDCore Amesos2 Stokhos ROL MKL")
+  "        ShyLU_DDCore Stokhos ROL MKL")
 message(STATUS "Value of Trilinos_DIR: ${Trilinos_DIR}")
 
 # if cmake was invoked with "-DTrilinos_DIR=<...>" set the corresponding
@@ -75,15 +75,14 @@ if(Trilinos_DIR)
 endif()
 message(STATUS "Value of ENV{Trilinos_DIR}: $ENV{Trilinos_DIR}")
 find_package(Trilinos CONFIG
-  REQUIRED Amesos Epetra EpetraExt Ifpack NOX Teuchos Sacado Triutils
-  AztecOO Belos TrilinosCouplings
-  OPTIONAL_COMPONENTS Isorropia Zoltan ShyLU ShyLU_DDCore
-  Amesos2 Stokhos ROL MKL)
+  REQUIRED Amesos2 Belos Ifpack2 MueLu NOX Teuchos Sacado Tpetra
+  Thyra Stratimikos ShyLU_Node TrilinosCouplings Zoltan2Core
+  OPTIONAL_COMPONENTS ShyLU_DDCore Stokhos ROL MKL)
 message(STATUS "Looking for Trilinos - found")
 
-if(Trilinos_VERSION VERSION_LESS "13.5")
+if(Trilinos_VERSION VERSION_LESS "17.0")
   message(FATAL_ERROR
-    "ERROR: Trilinos version ${Trilinos_VERSION} is less than the required minimum of 13.5. Install a version of Trilinos of 13.5 or greater.")
+    "ERROR: Trilinos version ${Trilinos_VERSION} is less than the required minimum of 17.0. Install a version of Trilinos of 17.0 or greater.")
 endif()
 
 # MPI check
@@ -92,33 +91,23 @@ if(TARGET MPI::all_libs)
      message(STATUS "Checking if MPI is enabled in Trilinos - MPI enabled")
      set(Xyce_PARALLEL_MPI TRUE CACHE BOOL "Build Xyce with MPI enabled" FORCE)
 
-     # For MPI builds, Isorropia and Zoltan are REQUIRED
-     message(STATUS "Looking for Isorropia in Trilinos")
-     if(TARGET Isorropia::all_libs)
-          set(Xyce_USE_ISORROPIA TRUE)
-          message(STATUS "Looking for Isorropia in Trilinos - found")
+     # For MPI builds, Zoltan2 is REQUIRED
+     message(STATUS "Looking for Zoltan2 in Trilinos")
+     if(TARGET Zoltan2Core::all_libs)
+          set(Xyce_USE_ZOLTAN2 TRUE)
+          message(STATUS "Looking for Zoltan2 in Trilinos - found")
      else()
-          message(STATUS "Looking for Isorropia in Trilinos - not found")
-          message("Isorropia is required for MPI parallel builds.\n"
+          message(STATUS "Looking for Zoltan2 in Trilinos - not found")
+          message("Zoltan2 is required for MPI parallel builds.\n"
                "Enable the following in the Trilinos build:\n"
-               "  -D Trilinos_ENABLE_Isorropia=ON")
+               "  -D Trilinos_ENABLE_Zoltan2=ON")
           set(Trilinos_IS_MISSING_FEATURES TRUE)
      endif()
-
-     message(STATUS "Looking for Zoltan in Trilinos")
-     if(NOT TARGET Zoltan::all_libs)
-          message(STATUS "Looking for Zoltan in Trilinos - not found")
-          message("Zoltan is required for MPI parallel builds.\n"
-               "Enable the following in the Trilinos build:\n"
-               "  -D Trilinos_ENABLE_Zoltan=ON")
-          set(Trilinos_IS_MISSING_FEATURES TRUE)
-     endif()
-     message(STATUS "Looking for Zoltan in Trilinos - found")
      
 else()
      message(STATUS "Checking if MPI is enabled in Trilinos - MPI not enabled")
      set(Xyce_PARALLEL_MPI FALSE CACHE BOOL "Build Xyce with MPI enabled")
-     set(Xyce_USE_ISORROPIA FALSE)
+     set(Xyce_USE_ZOLTAN2 FALSE)
 endif()
 
 # Search for required TPL packages
@@ -161,38 +150,13 @@ if(NOT TARGET NOX::loca)
      set(Trilinos_IS_MISSING_FEATURES TRUE)
 endif()
 
-get_target_property(CMAKE_REQUIRED_INCLUDES Amesos::all_libs INTERFACE_INCLUDE_DIRECTORIES)
-check_cxx_symbol_exists(HAVE_AMESOS_KLU Amesos_config.h KLU_IN_Trilinos)
-if (NOT KLU_IN_Trilinos)
-     message("Trilinos was not built with KLU support in Amesos.\n"
+get_target_property(CMAKE_REQUIRED_INCLUDES Amesos2::all_libs INTERFACE_INCLUDE_DIRECTORIES)
+check_cxx_symbol_exists(HAVE_AMESOS2_KLU2 Amesos2_config.h Amesos2_KLU2_IN_Trilinos)
+if (NOT Amesos2_KLU2_IN_Trilinos)
+     message("Trilinos was not built with KLU2 support in Amesos2.\n"
           "Enable the following in the Trilinos build:\n"
-          "  -D Amesos_ENABLE_KLU=ON")
+          "  -D Amesos2_ENABLE_KLU2=ON")
      set(Trilinos_IS_MISSING_FEATURES TRUE)
-endif()
-
-get_target_property(CMAKE_REQUIRED_INCLUDES EpetraExt::all_libs INTERFACE_INCLUDE_DIRECTORIES)
-check_cxx_symbol_exists(HAVE_BTF EpetraExt_config.h Epetra_BTF_IN_Trilinos)
-if (NOT Epetra_BTF_IN_Trilinos)
-  message("Trilinos was not built with BTF support in EpetraExt.\n"
-    "Enable the following in the Trilinos build:\n"
-    "  -D EpetraExt_BUILD_BTF=ON")
-  set(Trilinos_IS_MISSING_FEATURES TRUE)
-endif()
-
-check_cxx_symbol_exists(HAVE_EXPERIMENTAL EpetraExt_config.h Epetra_EXPERIMENTAL_IN_Trilinos)
-if (NOT Epetra_EXPERIMENTAL_IN_Trilinos)
-  message("Trilinos was not built with EXPERIMENTAL support in EpetraExt.\n"
-    "Enable the following in the Trilinos build:\n"
-    "  -D EpetraExt_BUILD_EXPERIMENTAL=ON")
-  set(Trilinos_IS_MISSING_FEATURES TRUE)
-endif()
-
-check_cxx_symbol_exists(HAVE_GRAPH_REORDERINGS EpetraExt_config.h Epetra_GRAPH_REORD_IN_Trilinos)
-if (NOT Epetra_GRAPH_REORD_IN_Trilinos)
-  message("Trilinos was not built with GRAPH REORDERINGS support in EpetraExt.\n"
-    "Enable the following in the Trilinos build:\n"
-    "  -D EpetraExt_BUILD_GRAPH_REORDERINGS=ON")
-  set(Trilinos_IS_MISSING_FEATURES TRUE)
 endif()
 
 get_target_property(CMAKE_REQUIRED_INCLUDES Teuchos::all_libs INTERFACE_INCLUDE_DIRECTORIES)
@@ -273,62 +237,45 @@ else()
    endif()
 endif()
 
-if (DEFINED Xyce_AMESOS2 AND NOT Xyce_AMESOS2)
-     set(Xyce_AMESOS2 FALSE CACHE BOOL "Enables the Amesos2 linear solver")
+message(STATUS "Looking for Amesos2 in Trilinos")
+if(TARGET Amesos2::all_libs)
+     set(Xyce_AMESOS2 TRUE CACHE BOOL "Enables the Amesos2 linear solver")
+     message(STATUS "Looking for Amesos2 in Trilinos - found")
 else()
-     message(STATUS "Looking for Amesos2 in Trilinos")
-     if(TARGET Amesos2::all_libs)
-          set(Xyce_AMESOS2 TRUE CACHE BOOL "Enables the Amesos2 linear solver")
-          message(STATUS "Looking for Amesos2 in Trilinos - found")
-     else()
-          message(STATUS "Looking for Amesos2 in Trilinos - not found")
-          set(Xyce_AMESOS2 FALSE CACHE BOOL "Enables the Amesos2 linear solver" FORCE)
-     endif()
+     message(STATUS "Looking for Amesos2 in Trilinos - not found")
+     message("Amesos2 is required for Trilinos 17.x builds.\n"
+          "Enable the following in the Trilinos build:\n"
+          "  -D Trilinos_ENABLE_Amesos2=ON")
+     set(Trilinos_IS_MISSING_FEATURES TRUE)
 endif()
 
 if (Xyce_AMESOS2)
      get_target_property(CMAKE_REQUIRED_INCLUDES Amesos2::all_libs INTERFACE_INCLUDE_DIRECTORIES)
 
      # KLU2
-     if (DEFINED Xyce_AMESOS2_KLU2 AND NOT Xyce_AMESOS2_KLU2)
-          set(Xyce_AMESOS2_KLU2 FALSE CACHE BOOL "Enables the templated KLU2 linear solver in Amesos2")
+     check_cxx_symbol_exists(HAVE_AMESOS2_KLU2 Amesos2_config.h Amesos2_KLU2_IN_Trilinos)
+     if (Amesos2_KLU2_IN_Trilinos)
+          set(Xyce_AMESOS2_KLU2 TRUE CACHE BOOL "Enables the templated KLU2 linear solver in Amesos2")
      else()
-          check_cxx_symbol_exists(HAVE_AMESOS2_KLU2 Amesos2_config.h Amesos2_KLU2_IN_Trilinos)
-          if (Amesos2_KLU2_IN_Trilinos)
-               set(Xyce_AMESOS2_KLU2 TRUE CACHE BOOL "Enables the templated KLU2 linear solver in Amesos2")
-          else()
-               set(Xyce_AMESOS2_KLU2 FALSE CACHE BOOL "Enables the templated KLU2 linear solver in Amesos2" FORCE)
-          endif()
+          set(Xyce_AMESOS2_KLU2 FALSE CACHE BOOL "Enables the templated KLU2 linear solver in Amesos2" FORCE)
      endif()
 
      # Templated Basker
-     if (DEFINED Xyce_AMESOS2_BASKER AND NOT Xyce_AMESOS2_BASKER)
-          set(Xyce_AMESOS2_BASKER FALSE CACHE BOOL "Enables the templated Basker linear solver in Amesos2")
+     check_cxx_symbol_exists(HAVE_AMESOS2_BASKER Amesos2_config.h Amesos2_Basker_IN_Trilinos)
+     if (Amesos2_Basker_IN_Trilinos)
+          set(Xyce_AMESOS2_BASKER TRUE CACHE BOOL "Enables the templated Basker linear solver in Amesos2")
+          set(Xyce_NEW_BASKER TRUE)
      else()
-          check_cxx_symbol_exists(HAVE_AMESOS2_BASKER Amesos2_config.h Amesos2_Basker_IN_Trilinos)
-          if (Amesos2_Basker_IN_Trilinos)
-               set(Xyce_AMESOS2_BASKER TRUE CACHE BOOL "Enables the templated Basker linear solver in Amesos2")
-               set(Xyce_NEW_BASKER TRUE)
-               # After the release of Trilinos 12.12 (maybe 12.14?), the Amesos2/Basker interface was changed.
-               # Xyce's cmake builds only support the new basker interface, but the autotools build still
-               # supports options for using both. The Xyce_NEW_BASKER ifdefs can be removed if the minimum 
-               # required version of Trilinos is raised for both build systems.
-          else()
-               set(Xyce_AMESOS2_BASKER FALSE CACHE BOOL "Enables the templated Basker linear solver in Amesos2" FORCE)
-          endif()
+          set(Xyce_AMESOS2_BASKER FALSE CACHE BOOL "Enables the templated Basker linear solver in Amesos2" FORCE)
      endif()
 
      # ShyLU-Basker
-     if (DEFINED Xyce_AMESOS2_SHYLUBASKER AND NOT Xyce_AMESOS2_SHYLUBASKER)
-          set(Xyce_AMESOS2_SHYLUBASKER FALSE CACHE BOOL "Enables the multi-threaded ShyLU-Basker linear solver in Amesos2")
+     check_cxx_symbol_exists(HAVE_AMESOS2_SHYLUBASKER Amesos2_config.h Amesos2_ShyLUBasker_IN_Trilinos)
+     check_cxx_symbol_exists(HAVE_AMESOS2_SHYLU_NODEBASKER Amesos2_config.h Amesos2_ShyLUNodeBasker_IN_Trilinos)
+     if (Amesos2_ShyLUBasker_IN_Trilinos OR Amesos2_ShyLUNodeBasker_IN_Trilinos)
+          set(Xyce_AMESOS2_SHYLUBASKER TRUE CACHE BOOL "Enables the multi-threaded ShyLU-Basker linear solver in Amesos2")
      else()
-          check_cxx_symbol_exists(HAVE_AMESOS2_SHYLUBASKER Amesos2_config.h Amesos2_ShyLUBasker_IN_Trilinos)
-          check_cxx_symbol_exists(HAVE_AMESOS2_SHYLU_NODEBASKER Amesos2_config.h Amesos2_ShyLUNodeBasker_IN_Trilinos)
-          if (Amesos2_ShyLUBasker_IN_Trilinos OR Amesos2_ShyLUNodeBasker_IN_Trilinos)
-               set(Xyce_AMESOS2_SHYLUBASKER TRUE CACHE BOOL "Enables the multi-threaded ShyLU-Basker linear solver in Amesos2")
-          else()
-               set(Xyce_AMESOS2_SHYLUBASKER FALSE CACHE BOOL "Enables the multi-threaded ShyLU-Basker linear solver in Amesos2" FORCE)
-          endif()
+          set(Xyce_AMESOS2_SHYLUBASKER FALSE CACHE BOOL "Enables the multi-threaded ShyLU-Basker linear solver in Amesos2" FORCE)
      endif()
 
      unset(CMAKE_REQUIRED_FLAGS)
@@ -381,34 +328,9 @@ else()
      endif()
 endif()
 
-if (DEFINED Xyce_AMD AND NOT Xyce_AMD)
-     set(Xyce_AMD FALSE CACHE BOOL "Enables the option of AMD ordering for the linear solver")
-else()
-     message(STATUS "Looking for AMD via Trilinos")
-     if(TARGET AMD::all_libs)
-          message(STATUS "Looking for AMD via Trilinos - found")
-          set(Xyce_AMD TRUE CACHE BOOL "Enables the option of AMD ordering for the linear solver")
-
-          # libamd may not always depend on libsuitesparseconfig.  So this extra 
-          # check is not safe.
-          # libamd is dependent on libsuitesparseconfig. this should
-          # be handled wherever AMD::all_libs is created but it
-          # isn't. when building shared libraries it all works out but
-          # when building static libraries you have to explicitly set
-          # this dependency.
-          #find_library(SUITESPARSECONFIG_LIB NAMES suitesparseconfig
-          #  HINTS $ENV{Trilinos_DIR}/lib64 $ENV{Trilinos_DIR}/lib)
-          #
-          #if (SUITESPARSECONFIG_LIB)
-          #  target_link_libraries(AMD::all_libs INTERFACE ${SUITESPARSECONFIG_LIB})
-          #else()
-          #  message(WARNING "Unable to find libsuitesparseconfig. Note that this may cause unresolved SuiteSParse*() functions during link when trilinos/amd/suitesparse are built statically")
-          #endif()
-     else()
-          message(STATUS "Looking for AMD via Trilinos - not found")
-          set(Xyce_AMD FALSE CACHE BOOL "Enables the option of AMD ordering for the linear solver" FORCE)
-     endif()
-endif()
+# AMD ordering is now handled internally by Amesos2 Basker/KLU2 via
+# Teuchos::ParameterList configuration. No separate AMD TPL needed.
+set(Xyce_AMD FALSE CACHE BOOL "AMD ordering is now handled by Amesos2 internally" FORCE)
 
 # The following are simply for reporting purposes; no build variables need to
 # be defined.

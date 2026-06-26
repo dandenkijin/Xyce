@@ -86,20 +86,20 @@ public:
 
   int numGlobalNodes() const { return numGlobalNodes_; }
   int numGlobalRows() const { return numGlobalRows_; }
-  const std::vector<int> & rowList_GID() const { return rowList_GID_; }
+  const std::vector<long long> & rowList_GID() const { return rowList_GID_; }
 
   int numGlobalStateVars() const { return numGlobalStateVars_; }
-  const std::vector<int> & rowList_StateGID() const { return rowList_StateGID_; }
+  const std::vector<long long> & rowList_StateGID() const { return rowList_StateGID_; }
 
   int numGlobalStoreVars() const { return numGlobalStoreVars_; }
-  const std::vector<int> & rowList_StoreGID() const { return rowList_StoreGID_; }
+  const std::vector<long long> & rowList_StoreGID() const { return rowList_StoreGID_; }
   
   int numGlobalLeadCurrentVars() const { return numGlobalLeadCurrentVars_; }
-  const std::vector<int> & rowList_LeadCurrentGID() const { return rowList_LeadCurrentGID_; }
+  const std::vector<long long> & rowList_LeadCurrentGID() const { return rowList_LeadCurrentGID_; }
 
   int numGlobalNZs() const { return numGlobalNZs_; }
   const std::vector<int> & rowList_NumNZs() const { return rowList_NumNZs_; }
-  const std::vector< std::vector<int> > & rowList_ColList() const { return rowList_ColList_; }
+  const std::vector< std::vector<long long> > & rowList_ColList() const { return rowList_ColList_; }
 
   const std::vector<char> & rowList_VarType() const { return topology_.getVarTypes(); }
 
@@ -128,27 +128,27 @@ private:
 
   // Number of global (across all processors) rows in the linear system.
   int numGlobalRows_;
-  std::vector<int> rowList_GID_;
+  std::vector<long long> rowList_GID_;
 
   // Number of global (across all processors) state-variables associated with
   // the linear system.
   int numGlobalStateVars_;
-  std::vector<int> rowList_StateGID_;
+  std::vector<long long> rowList_StateGID_;
 
   // Number of global (across all processors) store-variables associated with
   // the linear system.
   int numGlobalStoreVars_;
-  std::vector<int> rowList_StoreGID_;
+  std::vector<long long> rowList_StoreGID_;
 
   // Number of global (across all processors) leadcurrent-variables associated with
   // the linear system.
   int numGlobalLeadCurrentVars_;
-  std::vector<int> rowList_LeadCurrentGID_;
+  std::vector<long long> rowList_LeadCurrentGID_;
 
   //Graph info for jacobian matrix
   int numGlobalNZs_;
   std::vector<int> rowList_NumNZs_;
-  std::vector< std::vector<int> > rowList_ColList_;
+  std::vector< std::vector<long long> > rowList_ColList_;
 
   std::vector<int> vnodeGIDVector_;
   std::vector<int> vsrcGIDVector_;

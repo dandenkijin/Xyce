@@ -132,10 +132,11 @@ system see the Trilinos
 [getting started page](https://trilinos.github.io/getting_started.html).
 
 The current minimum version of [Trilinos](https://github.com/trilinos/Trilinos)
-usable in a CMake-configured Xyce is 14.4. __Versions after 16.1 have not been
-rigorously tested with Xyce and may not work properly.__ A zip file of Trilinos
-version 14.4 can be downloaded
-[here](https://github.com/trilinos/Trilinos/archive/refs/heads/trilinos-release-14-4-branch.zip).
+usable in a CMake-configured Xyce is 17.0. Trilinos 17.x removed the Epetra
+stack (Epetra, Amesos, Ifpack, AztecOO, Triutils, EpetraExt), and Xyce has
+been migrated to use the modern Tpetra-based stack (Tpetra, Amesos2, Ifpack2,
+Belos, MueLu, Zoltan2). This migration is required because the Epetra stack
+is scheduled for removal by the end of 2025.
 
 The following process will produce a serial Trilinos installation that will
 contain only the libraries needed by Xyce. For a distributed-memory parallel

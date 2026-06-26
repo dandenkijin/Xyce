@@ -53,7 +53,7 @@
 
 // ---------- Trilinos Includes ----------
 
-#include <Epetra_Operator.h>
+// Epetra_Operator replaced with Tpetra::Operator for Trilinos 17.x migration
 
 namespace Xyce {
 namespace Linear {

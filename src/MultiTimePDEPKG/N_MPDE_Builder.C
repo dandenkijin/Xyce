@@ -174,7 +174,7 @@ bool N_MPDE_Builder::generateMaps( const RCP<Xyce::Parallel::ParMap>& BaseMap )
   //determine block offset
   offset_ = Xyce::Linear::generateOffset( *BaseMap );
 
-  std::vector<int> augGIDs(2);
+  std::vector<long long> augGIDs(2);
   if (warpMPDE_)
   {
     // tscoffe/tmei 08/02/05:  Added two to size of map for omega and phi
@@ -285,9 +285,9 @@ bool N_MPDE_Builder::generateGraphs( const Xyce::Linear::Graph & BaseGraph )
   int BlockSize = BaseMap_->numLocalEntities();
   int MaxIndices = BaseGraph_->maxNumIndices();
   int numLocalRows = MPDEMap_->numLocalEntities();
-  std::vector<int> Indices(MaxIndices);
+  std::vector<long long> Indices(MaxIndices);
   std::vector<int> nnzs(numLocalRows, 0);
-  std::vector<std::vector<int> > allIndices(numLocalRows);
+  std::vector<std::vector<long long> > allIndices(numLocalRows);
   int DiscStart = Disc_.Start();
   int DiscWidth = Disc_.Width();
   std::vector<int> Cols(DiscWidth);

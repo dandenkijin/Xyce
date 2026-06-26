@@ -42,6 +42,9 @@
 #include <fenv.h>
 #endif
 
+// Initialize Kokkos before any Trilinos/Tpetra usage
+#include <Kokkos_Core.hpp>
+
 #include <N_CIR_Xyce.h>
 #include <N_DAK_DakotaController.h>
 #include <N_ERH_ErrorMgr.h>
@@ -93,6 +96,9 @@ bool checkForDakotaFlag(const int argc, const char * const argv[])
 //-----------------------------------------------------------------------------
 int main( int argc, char *argv[] )
 {
+  // Initialize Kokkos for Tpetra/Trilinos 17.x
+  Kokkos::initialize(argc, argv);
+
   // Set divide by zero, and invalid operation handling on linux
 #ifdef HAVE_LINUX_EXCEPTIONS
   feenableexcept(FE_DIVBYZERO | FE_INVALID);
@@ -127,5 +133,9 @@ int main( int argc, char *argv[] )
   // any manner other than through MPI_Abort(), because it is undefined
   // behavior in the MPI standard, and in fact can trip a race condition
   // in some versions on OpenMPI on some platforms.
+
+  // Finalize Kokkos
+  Kokkos::finalize();
+
   return 0;
 }

@@ -57,16 +57,16 @@ namespace Parallel {
 Communicator* createPDSComm(int iargs = 0, char * cargs[] = 0, Xyce::Parallel::Machine comm = MPI_COMM_NULL );
 
 // Return a new ParMap
-ParMap * createPDSParMap( int & numGlobalEntities,
-                          int numLocalEntities,
-                          const std::vector<int> & lbMap,
+ParMap * createPDSParMap( long long & numGlobalEntities,
+                          long long numLocalEntities,
+                          const std::vector<long long> & lbMap,
                           const int index_base,
                           const Communicator& aComm );
 
 // Return a new ParMap
 //  -> let the underlying linear algebra determine the IDs.
-ParMap * createPDSParMap( int & numGlobalEntities,
-                          int numLocalEntities,
+ParMap * createPDSParMap( long long & numGlobalEntities,
+                          long long numLocalEntities,
                           const int index_base,
                           const Communicator& aComm );
 

@@ -1673,14 +1673,17 @@ bool MOR::sparsifyRedSystem_()
   // Generate map that puts all the values of the reduced system on one processor.
   Parallel::Manager &pdsManager = *analysisManager_.getPDSManager();
   Parallel::ParMap &BaseMap = *pdsManager.getParallelMap(Parallel::SOLUTION);
-  if (BaseMap.pdsComm().procID() == 0)
-    redMapPtr_ = Teuchos::rcp( Parallel::createPDSParMap( k, k, 0, BaseMap.pdsComm() ) );
-  else
-    redMapPtr_ = Teuchos::rcp( Parallel::createPDSParMap( k, 0, 0, BaseMap.pdsComm() ) );
+  {
+    long long llk = static_cast<long long>(k);
+    if (BaseMap.pdsComm().procID() == 0)
+      redMapPtr_ = Teuchos::rcp( Parallel::createPDSParMap( llk, llk, 0, BaseMap.pdsComm() ) );
+    else
+      redMapPtr_ = Teuchos::rcp( Parallel::createPDSParMap( llk, 0LL, 0, BaseMap.pdsComm() ) );
+  }
 
   // Let processor 0 insert entries into redGPtr_ and redCPtr_
   std::vector<int> numIndG, numIndC;
-  std::vector<std::vector<int> > indDataG, indDataC;
+  std::vector<std::vector<long long> > indDataG, indDataC;
 
   // First create the graph
   if (BaseMap.pdsComm().procID() == 0)
@@ -1717,7 +1720,7 @@ bool MOR::sparsifyRedSystem_()
   // Set the values in the reduced C and G matrices
   if (BaseMap.pdsComm().procID() == 0)
   {
-    std::vector<int> index(2);
+    std::vector<long long> index(2);
     std::vector<double> val(2);
 
     for (int i=0; i<k; i++)

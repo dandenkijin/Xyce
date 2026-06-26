@@ -209,7 +209,7 @@ bool N_MPDE_Loader::loadDAEMatrices( Xyce::Linear::Vector * X,
     int phiLID = bX.pmap()->globalToLocalIndex(phiGID);
     if (phiLID >= 0)
     {
-      std::vector<int> colIndices;
+      std::vector<long long> colIndices;
       std::vector<double> coeffs;
       colIndices.push_back(phiGID);
       coeffs.push_back(1.0);
@@ -269,9 +269,9 @@ bool N_MPDE_Loader::loadDAEMatrices( Xyce::Linear::Vector * X,
   // tscoffe/tmei 08/10/05:  Add omega equation for warped MPDE
   if ( warpMPDEPhasePtr_ ) 
   {
-    std::vector<int> colIndices;
+    std::vector<long long> colIndices;
     std::vector<double> coeffs;
-    int omegaGID = warpMPDEPhasePtr_->getOmegaGID();
+    long long omegaGID = warpMPDEPhasePtr_->getOmegaGID();
     warpMPDEPhasePtr_->getPhaseConditionDerivative(&bX,times_,&colIndices,&coeffs);
     bdFdx.replaceAugmentedRow( omegaGID, colIndices.size(), &coeffs[0], &colIndices[0] );
   }

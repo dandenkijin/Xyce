@@ -44,20 +44,28 @@
 #include <N_UTL_fwd.h>
 
 #include <N_LAS_Solver.h>
-#include <N_LAS_TransformTool.h>
+#include <N_LAS_TpetraProblem.h>
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
 #include <Teuchos_RCP.hpp>
 
 #ifdef Xyce_AMESOS2
 #include <Amesos2.hpp>
 #endif
 
-class Amesos_BaseSolver;
-class Epetra_LinearProblem;
-class Epetra_CrsMatrix;
-class Epetra_Export;
+// Amesos_BaseSolver removed for Trilinos 17.x — all solvers use Amesos2
 
 namespace Xyce {
 namespace Linear {
+
+// Tpetra type traits for Xyce
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar, LO, GO, Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar, LO, GO, Node>;
 
 //-----------------------------------------------------------------------------
 // Class         : IRSolver
@@ -98,7 +106,7 @@ public:
 private:
 
   // Perform a standard solve without trying to reuse the solver
-  int doStandardSolve( Epetra_LinearProblem * prob );
+  int doStandardSolve( TpetraProblem * prob );
 
   //Solver Type
   std::string type_;
@@ -112,18 +120,14 @@ private:
   static const double min_tol_default_;
 
   //Primary problem access
-  Epetra_LinearProblem * problem_;
+  TpetraProblem * problem_;
 
-  //Wrapped solver object
-  Amesos_BaseSolver * asolver_;
-
-#ifdef Xyce_AMESOS2
-  Teuchos::RCP<Amesos2::Solver<Epetra_CrsMatrix,Epetra_MultiVector> > a2solver_;
-#endif
+  // Amesos2 solver object (replaces old Amesos_BaseSolver)
+  Teuchos::RCP<Amesos2::Solver<TpetraCrsMatrix,TpetraMultiVector> > a2solver_;
 
   //Repivot every time or use static pivoting
   bool repivot_;
-  
+
   //Output linear system every outputLS_ calls
   int outputLS_;
   int outputBaseLS_;
@@ -134,7 +138,7 @@ private:
 
   // Transform Support
   Teuchos::RCP<Transform> transform_;
-  Epetra_LinearProblem * tProblem_;
+  TpetraProblem * tProblem_;
 
   //Options
   Util::OptionBlock * options_;
@@ -148,4 +152,3 @@ private:
 } // namespace Xyce
 
 #endif // Xyce_N_LAS_IRSolver_h
-

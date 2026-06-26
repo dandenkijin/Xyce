@@ -51,7 +51,6 @@
 
 #include <N_ERH_ErrorMgr.h>
 
-#include <N_LAS_AztecOOSolver.h>
 #include <N_LAS_BelosSolver.h>
 #include <N_LAS_HBDirectSolver.h>
 
@@ -116,7 +115,8 @@ HBSolverFactory::create(
 
   if( type == "AZTECOO" )
   {
-    return new AztecOOSolver( problem, options);
+    Report::UserWarning0() << "AztecOO is not available in Trilinos 17.x, using Belos instead.";
+    return new BelosSolver( problem, options);
   }
   else if( type == "BELOS" )
   {
@@ -136,7 +136,8 @@ HBSolverFactory::create(
   }
   else
   {
-    return new AztecOOSolver( problem, options);
+    Report::UserWarning0() << "AztecOO is not available in Trilinos 17.x, using Belos instead.";
+    return new BelosSolver( problem, options);
   }
 
   return 0;

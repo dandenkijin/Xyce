@@ -92,28 +92,28 @@ public:
   int numExternRows() const { return numExternRows_; }
   int numGlobalExternRows() const { return numGlobalExternRows_; }
   int baseRowGID() const { return baseRowGID_; }
-  const std::vector<int> & rowList_GID() const { return rowList_GID_; }
-  const std::vector< std::pair<int,int> > & rowList_ExternGID() const { return rowList_ExternGID_; }
+  const std::vector<long long> & rowList_GID() const { return rowList_GID_; }
+  const std::vector< std::pair<long long,long long> > & rowList_ExternGID() const { return rowList_ExternGID_; }
 
   int numGlobalStateVars() const { return numGlobalStateVars_; }
   int numLocalStateVars() const { return numLocalStateVars_; }
   int baseStateVarGID() const { return baseStateVarGID_; }
-  const std::vector<int> & rowList_StateGID() const { return rowList_StateGID_; }
+  const std::vector<long long> & rowList_StateGID() const { return rowList_StateGID_; }
 
   int numGlobalStoreVars() const { return numGlobalStoreVars_; }
   int numLocalStoreVars() const { return numLocalStoreVars_; }
   int baseStoreVarGID() const { return baseStoreVarGID_; }
-  const std::vector<int> & rowList_StoreGID() const { return rowList_StoreGID_; }
+  const std::vector<long long> & rowList_StoreGID() const { return rowList_StoreGID_; }
   
   int numGlobalLeadCurrentVars() const { return numGlobalLeadCurrentVars_; }
   int numLocalLeadCurrentVars() const { return numLocalLeadCurrentVars_; }
   int baseLeadCurrentVarGID() const { return baseLeadCurrentVarGID_; }
-  const std::vector<int> & rowList_LeadCurrentGID() const { return rowList_LeadCurrentGID_; }
+  const std::vector<long long> & rowList_LeadCurrentGID() const { return rowList_LeadCurrentGID_; }
 
   int numGlobalNZs() const { return numGlobalNZs_; }
   int numLocalNZs() const { return numLocalNZs_; }
   const std::vector<int> & rowList_NumNZs() const { return rowList_NumNZs_; }
-  const std::vector< std::vector<int> > & rowList_ColList() const { return rowList_ColList_; }
+  const std::vector< std::vector<long long> > & rowList_ColList() const { return rowList_ColList_; }
 
   const std::vector<char> & rowList_VarType() const { return topology_.getVarTypes(); }
 
@@ -146,7 +146,7 @@ private:
   int numLocalNodes_;
   int baseNodeGID_;
   std::vector<int> nodeList_GID_;
-  std::vector< std::pair<int,int> > nodeList_ExternGID_;
+  std::vector< std::pair<long long,long long> > nodeList_ExternGID_;
 
   // Number of global (across all processors) rows in the linear system.
   int numGlobalRows_;
@@ -155,8 +155,8 @@ private:
   int numExternRows_;
   int numGlobalExternRows_;
   int baseRowGID_;
-  std::vector<int> rowList_GID_;
-  std::vector< std::pair<int,int> > rowList_ExternGID_;
+  std::vector<long long> rowList_GID_;
+  std::vector< std::pair<long long,long long> > rowList_ExternGID_;
 
   // Number of global (across all processors) state-variables associated with
   // the linear system.
@@ -165,7 +165,7 @@ private:
   // system.
   int numLocalStateVars_;
   int baseStateVarGID_;
-  std::vector<int> rowList_StateGID_;
+  std::vector<long long> rowList_StateGID_;
 
   // Number of global (across all processors) store-variables associated with
   // the linear system.
@@ -174,7 +174,7 @@ private:
   // system.
   int numLocalStoreVars_;
   int baseStoreVarGID_;
-  std::vector<int> rowList_StoreGID_;
+  std::vector<long long> rowList_StoreGID_;
 
   // Number of global (across all processors) leadcurrent-variables associated with
   // the linear system.
@@ -183,13 +183,13 @@ private:
   // system.
   int numLocalLeadCurrentVars_;
   int baseLeadCurrentVarGID_;
-  std::vector<int> rowList_LeadCurrentGID_;
+  std::vector<long long> rowList_LeadCurrentGID_;
 
   //Graph info for jacobian matrix
   int numGlobalNZs_;
   int numLocalNZs_;
   std::vector<int> rowList_NumNZs_;
-  std::vector< std::vector<int> > rowList_ColList_;
+  std::vector< std::vector<long long> > rowList_ColList_;
 
   std::vector<int> vnodeGIDVector_;
   std::vector<int> vsrcGIDVector_;

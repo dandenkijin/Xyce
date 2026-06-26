@@ -26,7 +26,7 @@
 //
 // Special Notes  :
 //
-// Creator        : Heidi Thornquist, SNL 
+// Creator        : Heidi Thornquist, SNL
 //
 // Creation Date  : 05/24/04
 //
@@ -46,12 +46,14 @@
 #include <N_LOA_fwd.h>
 
 #include <N_LAS_Solver.h>
-#include <N_LAS_TransformTool.h>
+#include <N_LAS_TpetraProblem.h>
 #include <N_LAS_BlockMatrixEntry.h>
 
 #include <Teuchos_SerialDenseMatrix.hpp>
 #include <Teuchos_SerialDenseSolver.hpp>
 #include <Teuchos_RCP.hpp>
+
+#include <N_LAS_TpetraImporter.h>
 
 #ifdef Xyce_AMESOS2_BASKER
 #include "Amesos2_Basker_TypeMap.hpp"
@@ -61,11 +63,14 @@
 namespace Xyce {
 namespace Linear {
 
+// Tpetra type traits for Xyce
+using TpetraMap = Tpetra::Map<LO, GO, Node>;
+
 //-----------------------------------------------------------------------------
 // Class         : HBDirectSolver
 // Purpose       :
 // Special Notes :
-// Creator       : Heidi Thornquist, SNL 
+// Creator       : Heidi Thornquist, SNL
 // Creation Date : 05/20/04
 //-----------------------------------------------------------------------------
 class HBDirectSolver : public Solver
@@ -118,14 +123,9 @@ private:
   void initializeBlockCRS( std::complex<double> val );
 
   // This function will allocate the space needed to store the HB Jacobian.
-  // For "LAPACK", this function will create a dense matrix of the entire HB Jacobian size (very large).
-  // For "BASKER", this function will use the time domain graph to create a structure for the block
-  // Jacobian, filling out Ap_, Ai_, and Av_.
   void createBlockStructures();
 
   // Create the Basker solver object.
-  // Due to memory leaks of the L and U factors, this needs to be done for every solve.
-  // The object does not reuse memory right now, so nothing is really lost.
   void createBaskerSolver();
 
   // This function will use the matrices from the HB loader to form the HB Jacobian.
@@ -202,9 +202,9 @@ private:
 #endif
 
   // Serialized objects for parallel loading.
-  Teuchos::RCP<Epetra_Map> serialMap_;
-  Teuchos::RCP<Epetra_Import> serialImporter_;
-  Teuchos::RCP<Epetra_Vector> serialX_, serialB_;
+  Teuchos::RCP<TpetraMap> serialMap_;
+  Teuchos::RCP<TpetraImporter> serialImporter_;
+  Teuchos::RCP<MultiVector> serialX_, serialB_;
 
   //Options
   Util::OptionBlock * options_;
@@ -218,4 +218,3 @@ private:
 } // namespace Xyce
 
 #endif // Xyce_N_LAS_HBDirectSolver_h
-

@@ -255,8 +255,7 @@ XYCE_DEBUG_OPTION(charon,no,[Charon device support],Xyce_CHARON, USE_CHARON)
 AM_CONDITIONAL(BUILD_CHARON_SUPPORT, test $USE_CHARON = yes)
 
 dnl compile in support for partitioning
-XYCE_DEBUG_OPTION(isorropia,yes,[isorropia partitioning option],Xyce_USE_ISORROPIA,USE_ISORROPIA)
-XYCE_DEBUG_OPTION(zoltan,yes,[zoltan partitioning option],Xyce_USE_ZOLTAN,USE_ZOLTAN)
+XYCE_DEBUG_OPTION(zoltan2,yes,[Zoltan2 partitioning option],Xyce_USE_ZOLTAN2,USE_ZOLTAN2)
 
 dnl optionally compile in support for SuperLU and UmfPack.
 XYCE_DEBUG_OPTION(superlu,no,[SuperLU direct solver],Xyce_SUPERLU,SUPERLU)
@@ -266,9 +265,8 @@ dnl optionally compile in support for ShyLU (we need Trilinos development branch
 XYCE_DEBUG_OPTION(shylu,no,[ShyLU hybrid solver support],Xyce_SHYLU, USE_SHYLU)
 AM_CONDITIONAL(BUILD_SHYLU_SUPPORT, test "x$USE_SHYLU" = "xyes")
 
-dnl optionally compile in support for Amesos2 (we need Trilinos development branch at this time)
-XYCE_DEBUG_OPTION(amesos2,no,[Amesos2 direct solver support],Xyce_AMESOS2, USE_AMESOS2)
-AM_CONDITIONAL(BUILD_AMESOS2_SUPPORT, test "x$USE_AMESOS2" = "xyes")
+dnl Amesos2 is required for Trilinos 17.x (replaces Amesos)
+XYCE_DEBUG_OPTION(amesos2,yes,[Amesos2 direct solver support (required)],Xyce_AMESOS2, USE_AMESOS2)
 
 dnl optionally compile in support for ROL (we need Trilinos development branch at this time)
 XYCE_DEBUG_OPTION(rol,no,[ROL optimization library support],Xyce_ROL, USE_ROL)
@@ -277,8 +275,9 @@ AM_CONDITIONAL(BUILD_ROL_SUPPORT, test "x$USE_ROL" = "xyes")
 dnl optionally compile in support for Stokhos
 XYCE_DEBUG_OPTION(stokhos,no,[Stokhos UQ library support],Xyce_STOKHOS_ENABLE, USE_STOKHOS)
 
-dnl Must include AMD
-XYCE_DEBUG_OPTION(amd,yes,[AMD reordering],Xyce_AMD,AMD)
+dnl AMD ordering is now handled internally by Amesos2 Basker/KLU2 via
+ dnl Teuchos::ParameterList. No separate AMD build option needed.
+ dnl XYCE_DEBUG_OPTION(amd,yes,[AMD reordering],Xyce_AMD,AMD)
 
 if test "$USE_MPI" = "yes"; then
   XYCE_DEBUG_OPTION(superludist,no,[SuperLU_Dist linear solver],Xyce_SUPERLUDIST,SUPERLUDIST)
@@ -572,9 +571,7 @@ else
 [===========================================================])
 fi
 
-XYCE_TRILINOS_LIBRARY_OPTION(Triutils, USE_TRIUTILS_MAKEFILE)
-XYCE_TRILINOS_LIBRARY_OPTION(Epetra, USE_EPETRA_MAKEFILE)
-XYCE_TRILINOS_LIBRARY_OPTION(EpetraExt, USE_EPETRAEXT_MAKEFILE)
+dnl Triutils, Epetra, EpetraExt removed in Trilinos 17.x — no longer needed.
 
 dnl Xyce depends on Teuchos having been built with COMPLEX enabled.  In
 dnl old days, this happened automatically, but now you have to specify
@@ -587,32 +584,7 @@ AC_CHECK_DECL([HAVE_TEUCHOS_COMPLEX],,[AC_MSG_ERROR([Your Trilinos was not built
 
 AC_CHECK_HEADER([Teuchos_SerialDenseMatrix.hpp],,[AC_MSG_ERROR([Unable to compile a test program against Trilinos that includes Teuchos_Serial_DenseMatrix.hpp.  It is possible Trilinos was not properly configured or the environment has changed since Trilinos was installed.  See config.log for more information.])]) 
 
-dnl Check whether an essential AMD-related Trilinos header exists
-if test "x$AMD" = "xyes"; then
-  AC_CHECK_HEADER(EpetraExt_AMD_CrsGraph.h,,[AC_MSG_ERROR([Sorry, you have requested AMD, but EpetraExt_AMD_CrsGraph.h was not found.  Either recompile Trilinos with AMD support (recommended), or use '--disable-amd' (not recommended).])],)
-fi
-
-dnl Now we must check for whether EpetraExt defines HAVE_PARMETIS, in which
-dnl case we must also link to parmetis and metis libraries if we're building
-dnl parallel
-if test "x$USE_MPI" = "xyes"; then
-   AC_CHECK_DECL([HAVE_LIBPARMETIS],
-                 [
-                  AC_CHECK_LIB(metis,METIS_PartGraphKway,[],[AC_MSG_ERROR([FATAL: METIS library not found or not valid])])
-                  AC_CHECK_LIB(parmetis,ParMETIS_PartKway,[],
-                               [AC_CHECK_LIB(parmetis,ParMETIS_V3_PartKway,[],
-                               [AC_MSG_ERROR([FATAL: ParMETIS library not found or not valid])])])
-                  ],[],[[#include <EpetraExt_config.h>]])
-  if test "x$USE_ZOLTAN" = "xyes" -o "x$USE_ISORROPIA" = "xyes"; then
-    XYCE_LIBRARY_INCLUDE(zoltan)
-    AC_CHECK_LIB(zoltan,Zoltan_LB_Balance,[],[AC_MSG_ERROR([FATAL: zoltan library not found or not valid])])
-  fi
-fi
-
-dnl and if this is a parallel build we (may) need all the Isorropia stuff
-if test "x$USE_MPI" = "xyes" -a "x$USE_ISORROPIA" = "xyes"; then
-  XYCE_TRILINOS_LIBRARY_OPTION(Isorropia, USE_ISORROPIA_MAKEFILE)
-fi
+dnl AMD, ParMETIS, Isorropia checks removed — handled by Amesos2/Zoltan2 in Trilinos 17.x
 
 dnl If the user enabled superludist, let's try to add it here:
 if test "x$SUPERLUDIST" = "xyes"; then
@@ -646,42 +618,24 @@ AC_CHECK_HEADER(Amesos_Umfpack.h,
   AC_CHECK_LIB(umfpack,umfpack_di_solve,[],[AC_MSG_ERROR([FATAL: UmfPack library does not contain umfpack_di_solve and this is required by Trilinos.])])
  ],[])
 
-XYCE_TRILINOS_LIBRARY_OPTION(Amesos, USE_AMESOS_MAKEFILE)
+dnl Amesos, Ifpack, AztecOO removed in Trilinos 17.x — replaced by Amesos2/Ifpack2/Belos
 XYCE_TRILINOS_LIBRARY_OPTION(TrilinosCouplings, USE_TRILINOSCOUPLINGS_MAKEFILE)
 
-XYCE_TRILINOS_LIBRARY_OPTION(Ifpack, USE_IFPACK_MAKEFILE)
-XYCE_TRILINOS_LIBRARY_OPTION(AztecOO, USE_AZTECOO_MAKEFILE)
+XYCE_TRILINOS_LIBRARY_OPTION(Ifpack2, USE_IFPACK2_MAKEFILE)
 
-dnl Belos, let's add it here:
 XYCE_TRILINOS_LIBRARY_OPTION(Belos, USE_BELOS_MAKEFILE)
-if test "x$USE_BELOS_MAKEFILE" = "xno"; then
- XYCE_LIBRARY_OPTION(belosepetra)
-fi
 
 dnl If the user enabled ShyLU, let's add it here:
 if test "x$USE_SHYLU" = "xyes"; then
     XYCE_TRILINOS_LIBRARY_OPTION(ShyLU, USE_SHYLU_MAKEFILE)
 fi
 
-dnl If the user enabled Amesos2, let's add it here:
-if test "x$USE_AMESOS2" = "xyes"; then
-    XYCE_TRILINOS_LIBRARY_OPTION(Amesos2, USE_AMESOS2_MAKEFILE)
-    USING_AMESOS2_KLU2=yes 
-    AC_CHECK_HEADER([Amesos2_KLU2.hpp], AC_DEFINE([Xyce_AMESOS2_KLU2], [1], [Set to use templated KLU solver in Amesos2.]), [USING_AMESOS2_KLU2=no])
-    USING_AMESOS2_BASKER=yes
-    AC_CHECK_HEADER([Amesos2_Basker.hpp], AC_DEFINE([Xyce_AMESOS2_BASKER], [1], [Set to use templated Basker solver in Amesos2.]), [USING_AMESOS2_BASKER=no])
-    if test "$USING_AMESOS2_BASKER" != "no"; then
-      USING_NEW_BASKER=no
-      USING_OLD_BASKER=no
-      XYCE_TEST_USING_NEW_BASKER
-      if test "$USING_NEW_BASKER" != "no"; then
-        AC_DEFINE([Xyce_NEW_BASKER], [1], [Set to use new templated Basker solver in Amesos2.])
-      fi
-      if test "x$USING_OLD_BASKER" = "xno" -a "x$USING_NEW_BASKER" = "xno"; then
-        USING_AMESOS2_BASKER = no;
-      fi 
-    fi
-fi
+dnl Amesos2 is required for Trilinos 17.x
+XYCE_TRILINOS_LIBRARY_OPTION(Amesos2, USE_AMESOS2_MAKEFILE)
+USING_AMESOS2_KLU2=yes
+AC_CHECK_HEADER([Amesos2_KLU2.hpp], AC_DEFINE([Xyce_AMESOS2_KLU2], [1], [Set to use templated KLU solver in Amesos2.]), [USING_AMESOS2_KLU2=no])
+USING_AMESOS2_BASKER=yes
+AC_CHECK_HEADER([Amesos2_Basker.hpp], AC_DEFINE([Xyce_AMESOS2_BASKER], [1], [Set to use templated Basker solver in Amesos2.]), [USING_AMESOS2_BASKER=no])
 
 dnl If the user enabled ROL, let's add it here:
 if test "x$USE_ROL" = "xyes"; then
@@ -751,8 +705,8 @@ LIBS="${LIBS} ${XTRALIBS}"
 dnl Need to define HAVE_CONFIG_H because AC_CHECK_HEADER doesn't include the
 dnl CXXFLAGS on the command line when it tries to compile the test program.
 dnl Oddly, AC_CHECK_HEADERS does.
-AC_CHECK_HEADER(Epetra_MultiVector.h,,[AC_MSG_ERROR([Sorry, Petra headers not found])],)
-AC_CHECK_HEADER(Ifpack_CrsRiluk.h,,[AC_MSG_ERROR([Sorry, Ifpack headers not found])],)
+AC_CHECK_HEADER(Tpetra_CrsMatrix.hpp,,[AC_MSG_ERROR([Sorry, Tpetra headers not found])],)
+AC_CHECK_HEADER(Ifpack2_ILUT.hpp,,[AC_MSG_ERROR([Sorry, Ifpack2 headers not found])],)
 
 if test "x$USE_MPI" = "xyes"; then
 if test "x$USE_ZOLTAN" = "xyes"; then
@@ -922,7 +876,7 @@ dnl This makes @Xyce_INCS@ be replaced with the full string of -I's needed
 dnl for all packages to compile without problem.
 dnl It is used by setting "INCLUDES = @Xyce_INCS@" in the Makefile.am for
 dnl a package.
-default_INCS="$default_INCS -I\$(top_srcdir)/src/AnalysisPKG -I\$(top_srcdir)/src/CircuitPKG -I\$(top_srcdir)/src/IOInterfacePKG -I\$(top_srcdir)/src/IOInterfacePKG/Output -I\$(top_srcdir)/src/DeviceModelPKG/Core -I\$(top_srcdir)/src/DeviceModelPKG/OpenModels -I\$(top_srcdir)/src/DeviceModelPKG/TCADModels -I\$(top_srcdir)/src/DeviceModelPKG/IBISModels -I\$(top_srcdir)/src/DeviceModelPKG/EXTSC -I\$(top_srcdir)/src/DeviceModelPKG/NeuronModels -I\$(top_srcdir)/src/DeviceModelPKG/ADMS -I\$(top_srcdir)/src/ErrorHandlingPKG -I\$(top_srcdir)/src/LinearAlgebraServicesPKG -I\$(top_srcdir)/src/LoaderServicesPKG -I\$(top_srcdir)/src/NonlinearSolverPKG -I\$(top_srcdir)/src/ParallelDistPKG -I\$(top_srcdir)/src/TimeIntegrationPKG -I\$(top_srcdir)/src/TopoManagerPKG -I\$(top_srcdir)/src/UtilityPKG -I\$(top_srcdir)/src/UtilityPKG/ExpressionSrc -I\$(top_srcdir)/src/MultiTimePDEPKG -I\$(top_srcdir)/src/DakotaLinkPKG -I\$(top_srcdir)/utils/XyceCInterface -I\$(top_builddir)/src -I\$(top_srcdir)/src/LinearAlgebraServicesPKG/ksparse"
+default_INCS="$default_INCS -I\$(top_srcdir)/src/AnalysisPKG -I\$(top_srcdir)/src/CircuitPKG -I\$(top_srcdir)/src/IOInterfacePKG -I\$(top_srcdir)/src/IOInterfacePKG/Output -I\$(top_srcdir)/src/DeviceModelPKG/Core -I\$(top_srcdir)/src/DeviceModelPKG/OpenModels -I\$(top_srcdir)/src/DeviceModelPKG/TCADModels -I\$(top_srcdir)/src/DeviceModelPKG/IBISModels -I\$(top_srcdir)/src/DeviceModelPKG/EXTSC -I\$(top_srcdir)/src/DeviceModelPKG/NeuronModels -I\$(top_srcdir)/src/DeviceModelPKG/ADMS -I\$(top_srcdir)/src/ErrorHandlingPKG -I\$(top_srcdir)/src/LinearAlgebraServicesPKG -I\$(top_srcdir)/src/LoaderServicesPKG -I\$(top_srcdir)/src/NonlinearSolverPKG -I\$(top_srcdir)/src/ParallelDistPKG -I\$(top_srcdir)/src/TimeIntegrationPKG -I\$(top_srcdir)/src/TopoManagerPKG -I\$(top_srcdir)/src/UtilityPKG -I\$(top_srcdir)/src/UtilityPKG/ExpressionSrc -I\$(top_srcdir)/src/MultiTimePDEPKG -I\$(top_srcdir)/src/DakotaLinkPKG -I\$(top_srcdir)/utils/XyceCInterface -I\$(top_builddir)/src"
 if test "x$RAD_MODELS" = "xyes"; then
   default_INCS="$default_INCS -I\$(top_srcdir)/src/DeviceModelPKG/SandiaModels"
 fi
@@ -1105,7 +1059,6 @@ AC_CONFIG_FILES([Makefile
  src/DeviceModelPKG/EXTSC/Makefile 
  src/ErrorHandlingPKG/Makefile 
  src/LinearAlgebraServicesPKG/Makefile 
- src/LinearAlgebraServicesPKG/ksparse/Makefile 
  src/LoaderServicesPKG/Makefile 
  src/NonlinearSolverPKG/Makefile 
  src/ParallelDistPKG/Makefile 

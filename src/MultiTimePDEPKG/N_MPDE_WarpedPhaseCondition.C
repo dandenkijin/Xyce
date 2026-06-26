@@ -159,11 +159,11 @@ void
 N_MPDE_WarpedPhaseCondition::getPhaseConditionDerivative(
   Xyce::Linear::BlockVector *   bXptr,
   std::vector<double> & fastTimes,
-  std::vector<int> *    colIndicesPtr,
+  std::vector<long long> *    colIndicesPtr,
   std::vector<double> * coeffsPtr) const
 {
   Xyce::Linear::BlockVector & bX = *bXptr;
-  std::vector<int> & colIndices = *colIndicesPtr;
+  std::vector<long long> & colIndices = *colIndicesPtr;
   std::vector<double> & coeffs = *coeffsPtr;
   int BlockCount = bX.blockCount();
   
@@ -255,7 +255,7 @@ N_MPDE_WarpedPhaseCondition::getPhaseConditionDerivative(
   // Now get this information to the rest of the processors.
   int numCoeffs = 0, tmpNumCoeffs = coeffs.size();
   bX.pmap()->pdsComm().maxAll( &tmpNumCoeffs, &numCoeffs, 1 );
-  std::vector<int> tmpColIndices(numCoeffs, -1);
+  std::vector<long long> tmpColIndices(numCoeffs, -1);
   std::vector<double> tmpCoeffs(numCoeffs, 0.0);
   if ( warpMPDEOSCOUTLID < 0 )
   {

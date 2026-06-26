@@ -75,9 +75,9 @@ class BlockMatrix : public Matrix
   virtual int numBlockRows() const = 0;
 
   // Replace the entries of an augmented row using the row GID.
-  virtual void replaceAugmentedRow(int rowGID, int length, double * coeffs, int * colIndices) = 0; 
+  virtual void replaceAugmentedRow(long long rowGID, int length, double * coeffs, long long * colIndices) = 0; 
 
-  virtual void replaceAugmentedColumn(int augmentedColumn, const BlockVector & vec) = 0;
+  virtual void replaceAugmentedColumn(long long augmentedColumn, const BlockVector & vec) = 0;
 
   // Assemble global matrix with blocks
   // NOTE:  The global matrix is not always a view of the local matrix, so this function ensures

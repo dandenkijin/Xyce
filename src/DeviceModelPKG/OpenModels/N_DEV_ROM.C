@@ -67,7 +67,33 @@
 // Keep redundant (assuming Trilinos and Xyce are configured in the same environment) definitions from whining
 #undef HAVE_INTTYPES_H
 #undef HAVE_STDINT_H
-#include <Trilinos_Util.h>
+// Trilinos_Util_coocsr removed in Trilinos 17 — using local cooToCsr helper
+static void cooToCsr(int numRows, int numEntries,
+    const double *values, const int *rowIdx, const int *colIdx,
+    double *valuesOut, int *colIdxOut, int *rowPtrOut)
+{
+  // Count entries per row
+  for (int i = 0; i < numRows; ++i) rowPtrOut[i] = 0;
+  for (int i = 0; i < numEntries; ++i) rowPtrOut[rowIdx[i]]++;
+  // Prefix sum
+  int sum = 0;
+  for (int i = 0; i < numRows; ++i) {
+    int count = rowPtrOut[i];
+    rowPtrOut[i] = sum;
+    sum += count;
+  }
+  rowPtrOut[numRows] = numEntries;
+  // Fill
+  for (int i = 0; i < numEntries; ++i) {
+    int dest = rowPtrOut[rowIdx[i]]++;
+    colIdxOut[dest] = colIdx[i];
+    valuesOut[dest] = values[i];
+  }
+  // Undo the prefix-sum shift
+  for (int i = numRows - 1; i > 0; --i)
+    rowPtrOut[i] = rowPtrOut[i-1];
+  rowPtrOut[0] = 0;
+}
 
 namespace Xyce {
 namespace Device {
@@ -302,7 +328,7 @@ Instance::Instance(
 
       // Convert coordinate (Matrix Market) storage to CSR format
       if (nnz2 > 0)
-        Trilinos_Util_coocsr( tmpM, nnz2, &Chat_tmp[0], &rowIdx[0], &colIdx[0], &Chat[0], &Chat_colIdx[0], &Chat_rowPtr[0] );
+        cooToCsr( tmpM, nnz2, &Chat_tmp[0], &rowIdx[0], &colIdx[0], &Chat[0], &Chat_colIdx[0], &Chat_rowPtr[0] );
     }
 
     // Read in G matrix.
@@ -410,7 +436,7 @@ Instance::Instance(
 
       // Convert coordinate (Matrix Market) storage to CSR format
       if (nnz2 > 0)
-        Trilinos_Util_coocsr( tmpM, nnz2, &Ghat_tmp[0], &rowIdx[0], &colIdx[0], &Ghat[0], &Ghat_colIdx[0], &Ghat_rowPtr[0] );
+        cooToCsr( tmpM, nnz2, &Ghat_tmp[0], &rowIdx[0], &colIdx[0], &Ghat[0], &Ghat_colIdx[0], &Ghat_rowPtr[0] );
     }
 
     // Create a union map for Chat and Ghat if both are sparse, otherwise the union is a dense block.

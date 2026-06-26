@@ -76,6 +76,9 @@ public:
   // Get the maximum number of indices for any row on this processor.
   virtual int maxNumIndices() const = 0;
 
+  // Get the parallel map for this graph
+  virtual const Parallel::ParMap* pmap() const = 0;
+
   // Get the number of rows on this processor.
   virtual int numLocalEntities() const = 0;
 
@@ -83,22 +86,22 @@ public:
   virtual int numLocalNonzeros() const = 0;
 
   // Convert a local ID to the global ID using the row map
-  virtual int localToGlobalRowIndex(int localIndex) const = 0;
+  virtual long long localToGlobalRowIndex(int localIndex) const = 0;
 
   // Convert a local ID to the global ID using the column map
-  virtual int localToGlobalColIndex(int localIndex) const = 0;
+  virtual long long localToGlobalColIndex(int localIndex) const = 0;
 
   // Convert a global ID to the local ID using the row map
-  virtual int globalToLocalRowIndex(int globalIndex) const = 0;
+  virtual int globalToLocalRowIndex(long long globalIndex) const = 0;
 
   // Convert a global ID to the local ID using the column map
-  virtual int globalToLocalColIndex(int globalIndex) const = 0;
+  virtual int globalToLocalColIndex(long long globalIndex) const = 0;
 
   // Get a copy of the row on this processor using local IDs
   virtual void extractLocalRowCopy(int localRow, int length, int& numIndices, int* indices) const = 0;
 
   // Get a copy of the row on this processor using global IDs
-  virtual void extractGlobalRowCopy(int globalRow, int length, int& numIndices, int* indices) const = 0;
+  virtual void extractGlobalRowCopy(long long globalRow, int length, int& numIndices, long long* indices) const = 0;
 
   // Get a pointer to the local row with local IDs
   virtual void extractLocalRowView(int localRow, int& numIndices, int*& indices) const = 0;

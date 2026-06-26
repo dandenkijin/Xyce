@@ -162,7 +162,7 @@ std::ostream & operator<< (std::ostream & os, const SerialLSUtil & tlsu )
     for( int i = 0; i < tlsu.numGlobalRows_; ++i )
     {
       os << tlsu.rowList_GID_[i] << ": ";
-      for( std::vector<int>::const_iterator it_iL = tlsu.rowList_ColList_[i].begin();
+      for( std::vector<long long>::const_iterator it_iL = tlsu.rowList_ColList_[i].begin();
   	  it_iL != tlsu.rowList_ColList_[i].end(); ++it_iL )
         os << (*it_iL) << " ";
       os << std::endl;

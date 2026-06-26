@@ -44,14 +44,18 @@
 #include <N_UTL_fwd.h>
 
 #include <N_LAS_Solver.h>
-#include <N_LAS_TransformTool.h>
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
 #include <Teuchos_RCP.hpp>
 
 #include <Amesos2.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
+#include <Tpetra_Operator.hpp>
 
-class Epetra_LinearProblem;
-class Epetra_CrsMatrix;
-class Epetra_Export;
+namespace Amesos2 {
+  template<class,class> class Solver;
+}
 
 namespace Xyce {
 namespace Linear {
@@ -90,20 +94,24 @@ private:
   //Solver Type
   const std::string type_;
 
-  //Primary problem access
-  Epetra_LinearProblem * problem_;
+  // Tpetra operator (matrix)
+  using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+  using TpetraOperator = Tpetra::Operator<double,int,long long,Node>;
+  using TpetraCrsMatrix = Tpetra::CrsMatrix<double,int,long long,Node>;
+  using TpetraMultiVector = Tpetra::MultiVector<double,int,long long,Node>;
+
+  Teuchos::RCP<TpetraOperator> problem_;
+
+  // Tpetra CrsMatrix for Amesos2
+  Teuchos::RCP<TpetraCrsMatrix> tpetraMatrix_;
 
   //Wrapped solver object
-  Teuchos::RCP<Amesos2::Solver<Epetra_CrsMatrix,Epetra_MultiVector> > solver_;
+  Teuchos::RCP<Amesos2::Solver<TpetraCrsMatrix,TpetraMultiVector>> solver_;
 
   //Output linear system every outputLS_ calls
   int outputLS_;
   int outputBaseLS_;
   int outputFailedLS_;
-
-  // Transform Support
-  Teuchos::RCP<Transform> transform_;
-  Epetra_LinearProblem * tProblem_;
 
   //Options
   Util::OptionBlock * options_;

@@ -54,7 +54,7 @@
 
 // ---------- Trilinos Includes ----------
 
-#include <Epetra_Operator.h>
+#include <Tpetra_Operator.hpp>
 
 namespace Xyce {
 namespace Linear {

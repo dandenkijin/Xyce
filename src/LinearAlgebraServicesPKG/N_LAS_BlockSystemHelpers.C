@@ -44,25 +44,24 @@
 #include <N_PDS_ParMap.h>
 #include <N_PDS_Comm.h>
 #include <N_PDS_ParHelpers.h>
-#include <N_PDS_EpetraParMap.h>
+#include <N_PDS_TpetraParMap.h>
 
 #include <N_LAS_Vector.h>
 #include <N_LAS_MultiVector.h>
-#include <N_LAS_EpetraBlockVector.h>
-#include <N_LAS_EpetraBlockMultiVector.h>
-#include <N_LAS_EpetraHelpers.h>
+#include <N_LAS_TpetraBlockVector.h>
+#include <N_LAS_TpetraBlockMultiVector.h>
+#include <N_LAS_TpetraHelpers.h>
 
-#include <N_LAS_EpetraGraph.h>
+#include <N_LAS_TpetraGraph.h>
 #include <N_LAS_Matrix.h>
-#include <N_LAS_EpetraBlockMatrix.h>
+#include <N_LAS_TpetraBlockMatrix.h>
 
 #include <N_LAS_System.h>
 #include <N_LAS_QueryUtil.h>
 
-#include <Epetra_Map.h>
-#include <Epetra_BlockMap.h>
-#include <Epetra_CrsGraph.h>
-#include <Epetra_MultiVector.h>
+#include <Tpetra_Map.hpp>
+#include <Tpetra_CrsGraph.hpp>
+#include <Tpetra_MultiVector.hpp>
 
 #include <N_ERH_ErrorMgr.h>
 
@@ -76,7 +75,7 @@ BlockMatrix* createBlockMatrix( int size,
                                 const Graph* subBlockGraph,
                                 int augmentCount )
 {
-  return new EpetraBlockMatrix( size, offset, blockColumns, globalGraph, subBlockGraph, augmentCount );
+  return new TpetraBlockMatrix( size, offset, blockColumns, globalGraph, subBlockGraph, augmentCount );
 }
 
 BlockVector* createBlockVector( int numBlocks,
@@ -84,26 +83,26 @@ BlockVector* createBlockVector( int numBlocks,
                                 const Teuchos::RCP<const Parallel::ParMap> & subBlockMap,
                                 int augmentRows )
 {
-  return new EpetraBlockVector( numBlocks, globalMap, subBlockMap, augmentRows );
+  return new TpetraBlockVector( numBlocks, globalMap, subBlockMap, augmentRows );
 }
 
 BlockVector* createBlockVector( int blockSize,
                                 const Teuchos::RCP<const Parallel::ParMap> & globalMap,
                                 int augmentRows )
 {
-  return new EpetraBlockVector( blockSize, globalMap, augmentRows );
+  return new TpetraBlockVector( blockSize, globalMap, augmentRows );
 }
 
 BlockVector* createBlockVector( const Vector * right, int blockSize )
 {
-  return new EpetraBlockVector( right, blockSize );
+  return new TpetraBlockVector( right, blockSize );
 }
 
 BlockMultiVector* createBlockMultiVector( int numBlocks, int numVectors,
                                           const Teuchos::RCP<const Parallel::ParMap> & globalMap,
                                           const Teuchos::RCP<const Parallel::ParMap> & subBlockMap )
 {
-  return new EpetraBlockMultiVector( numBlocks, numVectors, globalMap, subBlockMap );
+  return new TpetraBlockMultiVector( numBlocks, numVectors, globalMap, subBlockMap );
 }
 
 
@@ -118,7 +117,7 @@ BlockMultiVector* createBlockMultiVector( int numBlocks, int numVectors,
 // Creator       : Heidi Thornquist, SNL, Electrical Systems Modeling
 // Creation Date : 10/8/13
 //-----------------------------------------------------------------------------
-int generateOffset( const Parallel::ParMap& baseMap )
+long long generateOffset( const Parallel::ParMap& baseMap )
 {
    // Compute the offset needed for global indexing.
    int offset = baseMap.maxGlobalEntity();
@@ -239,7 +238,7 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps( int numBlocks,
    int oBaseIndex = omap.indexBase();
 
    // Compute the offset needed for global indexing.
-   int offset = generateOffset( pmap );
+   int offset = static_cast<int>(generateOffset( pmap ));
 
    // Determine size of block maps
    int numGlobalElements = numBlocks*globalBlockSize;
@@ -248,14 +247,24 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps( int numBlocks,
    int onumLocalElements = numBlocks*olocalBlockSize;
 
    // Initialize vectors to hold the GIDs for the original and block map.
-   std::vector<int> BaseGIDs(localBlockSize), oBaseGIDs(olocalBlockSize);
-   std::vector<int> GIDs(numLocalElements), oGIDs(onumLocalElements);
+   std::vector<long long> BaseGIDs(localBlockSize), oBaseGIDs(olocalBlockSize);
+   std::vector<long long> GIDs(numLocalElements), oGIDs(onumLocalElements);
 
    // Extract the global indices.
-   const Parallel::EpetraParMap& e_pmap = dynamic_cast<const Parallel::EpetraParMap&>(pmap);
-   e_pmap.petraMap()->MyGlobalElements( BaseGIDs.data() );
-   const Parallel::EpetraParMap& e_omap = dynamic_cast<const Parallel::EpetraParMap&>(omap);
-   e_omap.petraMap()->MyGlobalElements( oBaseGIDs.data() );
+   const Parallel::TpetraParMap& e_pmap = dynamic_cast<const Parallel::TpetraParMap&>(pmap);
+   int numLocal = e_pmap.tpetraMap()->getLocalNumElements();
+   std::vector<int> localIdx(numLocal);
+   for (int i = 0; i < numLocal; ++i) localIdx[i] = i;
+   std::vector<GO> globalGIDs(numLocal);
+   e_pmap.tpetraMap()->getGlobalElements(localIdx.data(), numLocal, globalGIDs.data());
+   for (int i = 0; i < numLocal && i < (int)BaseGIDs.size(); ++i) BaseGIDs[i] = (int)globalGIDs[i];
+   const Parallel::TpetraParMap& e_omap = dynamic_cast<const Parallel::TpetraParMap&>(omap);
+   numLocal = e_omap.tpetraMap()->getLocalNumElements();
+   localIdx.resize(numLocal);
+   for (int i = 0; i < numLocal; ++i) localIdx[i] = i;
+   globalGIDs.resize(numLocal);
+   e_omap.tpetraMap()->getGlobalElements(localIdx.data(), numLocal, globalGIDs.data());
+   for (int i = 0; i < numLocal && i < (int)oBaseGIDs.size(); ++i) oBaseGIDs[i] = (int)globalGIDs[i];
    
    int gnd_node = 0;  // Will be decremented before first use.
 
@@ -286,8 +295,14 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps( int numBlocks,
 
    // Create new maps for the block system 
    Teuchos::RCP<Parallel::ParMap> blockMap, oBlockMap;
-   blockMap = Teuchos::rcp(Parallel::createPDSParMap(numGlobalElements, numLocalElements, GIDs, BaseIndex, pmap.pdsComm()));
-   oBlockMap = Teuchos::rcp(Parallel::createPDSParMap(onumGlobalElements, onumLocalElements, oGIDs, oBaseIndex, pmap.pdsComm()));
+   {
+     long long llNGE = static_cast<long long>(numGlobalElements);
+     long long llONGE = static_cast<long long>(onumGlobalElements);
+     long long llNLE = static_cast<long long>(numLocalElements);
+     long long llONLE = static_cast<long long>(onumLocalElements);
+     blockMap = Teuchos::rcp(Parallel::createPDSParMap(llNGE, llNLE, GIDs, BaseIndex, pmap.pdsComm()));
+     oBlockMap = Teuchos::rcp(Parallel::createPDSParMap(llONGE, llONLE, oGIDs, oBaseIndex, pmap.pdsComm()));
+   }
 
    std::vector<Teuchos::RCP<Parallel::ParMap> > allMaps;
    allMaps.push_back(blockMap);
@@ -303,9 +318,9 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps( int numBlocks,
 // Special Notes :
 // Creator       : Heidi Thornquist, SNL, Electrical Systems Modeling
 // Creation Date : 6/22/11
-//----------------------------------------------------------------------------- 
+//-----------------------------------------------------------------------------
 std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps2( int numBlocks, 
-                                                                  const Parallel::ParMap& pmap, 
+                                                                  const Parallel::ParMap& pmap,
                                                                   const Parallel::ParMap& omap )
 {
    // The information about the current maps, given by pmap and omap (overlap map)
@@ -335,14 +350,24 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps2( int numBlocks,
    int onumLocalElements = numBlocks*(olocalBlockSize-1) + 1;
 
    // Initialize vectors to hold the GIDs for the original and block map.
-   std::vector<int> BaseGIDs(localBlockSize), oBaseGIDs(olocalBlockSize);
-   std::vector<int> GIDs(numLocalElements), oGIDs(onumLocalElements);
+   std::vector<long long> BaseGIDs(localBlockSize), oBaseGIDs(olocalBlockSize);
+   std::vector<long long> GIDs(numLocalElements), oGIDs(onumLocalElements);
 
    // Extract the global indices.
-   const Parallel::EpetraParMap& e_pmap = dynamic_cast<const Parallel::EpetraParMap&>(pmap);
-   e_pmap.petraMap()->MyGlobalElements( &BaseGIDs[0] );
-   const Parallel::EpetraParMap& e_omap = dynamic_cast<const Parallel::EpetraParMap&>(omap);
-   e_omap.petraMap()->MyGlobalElements( &oBaseGIDs[0] );
+   const Parallel::TpetraParMap& e_pmap = dynamic_cast<const Parallel::TpetraParMap&>(pmap);
+   int numLocal2 = e_pmap.tpetraMap()->getLocalNumElements();
+   std::vector<int> localIdx2(numLocal2);
+   for (int i = 0; i < numLocal2; ++i) localIdx2[i] = i;
+   std::vector<GO> globalGIDs2(numLocal2);
+   e_pmap.tpetraMap()->getGlobalElements(localIdx2.data(), numLocal2, globalGIDs2.data());
+   for (int i = 0; i < numLocal2 && i < (int)BaseGIDs.size(); ++i) BaseGIDs[i] = (int)globalGIDs2[i];
+   const Parallel::TpetraParMap& e_omap = dynamic_cast<const Parallel::TpetraParMap&>(omap);
+   numLocal2 = e_omap.tpetraMap()->getLocalNumElements();
+   localIdx2.resize(numLocal2);
+   for (int i = 0; i < numLocal2; ++i) localIdx2[i] = i;
+   globalGIDs2.resize(numLocal2);
+   e_omap.tpetraMap()->getGlobalElements(localIdx2.data(), numLocal2, globalGIDs2.data());
+   for (int i = 0; i < numLocal2 && i < (int)oBaseGIDs.size(); ++i) oBaseGIDs[i] = (int)globalGIDs2[i];
    
    for( int i = 0; i < numBlocks; ++i )
    {
@@ -367,8 +392,14 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps2( int numBlocks,
 
    // Create new maps for the block system 
    Teuchos::RCP<Parallel::ParMap> blockMap, oBlockMap;
-   blockMap = Teuchos::rcp(Parallel::createPDSParMap(numGlobalElements, numLocalElements, GIDs, BaseIndex, pmap.pdsComm()));
-   oBlockMap = Teuchos::rcp(Parallel::createPDSParMap(onumGlobalElements, onumLocalElements, oGIDs, oBaseIndex, pmap.pdsComm()));
+   {
+     long long llNGE = static_cast<long long>(numGlobalElements);
+     long long llONGE = static_cast<long long>(onumGlobalElements);
+     long long llNLE = static_cast<long long>(numLocalElements);
+     long long llONLE = static_cast<long long>(onumLocalElements);
+     blockMap = Teuchos::rcp(Parallel::createPDSParMap(llNGE, llNLE, GIDs, BaseIndex, pmap.pdsComm()));
+     oBlockMap = Teuchos::rcp(Parallel::createPDSParMap(llONGE, llONLE, oGIDs, oBaseIndex, pmap.pdsComm()));
+   }
 
    std::vector<Teuchos::RCP<Parallel::ParMap> > allMaps;
    allMaps.push_back(blockMap);
@@ -387,30 +418,30 @@ std::vector<Teuchos::RCP<Parallel::ParMap> > createBlockParMaps2( int numBlocks,
 // Creation Date : 6/22/11
 //----------------------------------------------------------------------------- 
 Teuchos::RCP<Parallel::ParMap> createBlockParMap( int numBlocks, const Parallel::ParMap& pmap, 
-                                              int augmentRows, std::vector<int>* augmentedGIDs,
+                                              int augmentRows, std::vector<long long>* augmentedGIDs,
                                               int offset )
 {
    // The information about the current maps, given by pmap 
    // will be used to generate new parallel maps for the block system.
 
    // Get the current number of entries owned by this processor and globally.
-   int localBlockSize = pmap.numLocalEntities();
-   int globalBlockSize = pmap.numGlobalEntities();
+   int localBlockSize = static_cast<int>(pmap.numLocalEntities());
+   long long globalBlockSize = pmap.numGlobalEntities();
 
    // Get the index base from the original maps
    int BaseIndex = pmap.indexBase();
 
    // Compute the offset needed for global indexing.
    if (offset < 0)
-     offset = generateOffset( pmap );
+     offset = static_cast<int>(generateOffset( pmap ));
 
    // Determine size of block maps
-   int numGlobalElements = numBlocks*globalBlockSize + augmentRows;
+   int numGlobalElements = static_cast<int>(numBlocks*globalBlockSize) + augmentRows;
    int numLocalElements = numBlocks*localBlockSize;
 
    // Find which processor has the maximum global ID.
    // NOTE:  In some cases the "last processor" does not have the largest, or any, IDs assigned to it.
-   int maxGID = pmap.maxGlobalEntity();
+   long long maxGID = pmap.maxGlobalEntity();
    int maxProc = -1;
    if ( pmap.globalToLocalIndex( maxGID ) >= 0 ) 
      maxProc = pmap.pdsComm().procID();
@@ -422,12 +453,17 @@ Teuchos::RCP<Parallel::ParMap> createBlockParMap( int numBlocks, const Parallel:
    }
 
    // Initialize vectors to hold the GIDs for the original and block map.
-   std::vector<int> BaseGIDs(localBlockSize);
-   std::vector<int> GIDs(numLocalElements);
+   std::vector<long long> BaseGIDs(localBlockSize);
+   std::vector<long long> GIDs(numLocalElements);
 
    // Extract the global indices.
-   const Parallel::EpetraParMap& e_pmap = dynamic_cast<const Parallel::EpetraParMap&>(pmap);
-   e_pmap.petraMap()->MyGlobalElements( BaseGIDs.data() );
+   const Parallel::TpetraParMap& e_pmap = dynamic_cast<const Parallel::TpetraParMap&>(pmap);
+   int numLocal3 = e_pmap.tpetraMap()->getLocalNumElements();
+   std::vector<int> localIdx3(numLocal3);
+   for (int i = 0; i < numLocal3; ++i) localIdx3[i] = i;
+   std::vector<GO> globalGIDs3(numLocal3);
+   e_pmap.tpetraMap()->getGlobalElements(localIdx3.data(), numLocal3, globalGIDs3.data());
+   for (int i = 0; i < numLocal3 && i < (int)BaseGIDs.size(); ++i) BaseGIDs[i] = (int)globalGIDs3[i];
 
    for( int i = 0; i < numBlocks; ++i )
    {
@@ -457,13 +493,18 @@ Teuchos::RCP<Parallel::ParMap> createBlockParMap( int numBlocks, const Parallel:
      }
 
      // Now communicate the GIDs to all the processors.  Users of this map will have to check if they own the
-     // GID or just check if they are the last processor to whom the GID was assigned.  
-     pmap.pdsComm().maxAll( &tmpAugGIDs[0], &(*augmentedGIDs)[0], augmentRows );
+     // GID or just check if they are the last processor to whom the GID was assigned.
+     std::vector<long long> tmpAugGIDsLL( augmentRows );
+     for (int i = 0; i < augmentRows; ++i)
+       tmpAugGIDsLL[i] = static_cast<long long>(tmpAugGIDs[i]);
+     pmap.pdsComm().maxAll( &tmpAugGIDsLL[0], &(*augmentedGIDs)[0], augmentRows );
    }
 
    // Create new maps for the block system 
+   long long llNumGlobalElements = static_cast<long long>(numGlobalElements);
+   long long llNumLocalElements = static_cast<long long>(numLocalElements);
    Teuchos::RCP<Parallel::ParMap> blockMap = 
-     Teuchos::rcp(Parallel::createPDSParMap(numGlobalElements, numLocalElements, GIDs, BaseIndex, pmap.pdsComm()));
+     Teuchos::rcp(Parallel::createPDSParMap(llNumGlobalElements, llNumLocalElements, GIDs, BaseIndex, pmap.pdsComm()));
 
    return blockMap;
 }
@@ -489,15 +530,16 @@ Teuchos::RCP<Graph> createBlockGraph( int offset, std::vector<std::vector<int> >
       maxBlockCols = cols;
   }
  
-  std::vector<int> indices(maxIndices);
-  int shift=0, index=0, baseRow=0, blockRow=0, numIndices=0;
+  std::vector<long long> indices(maxIndices);
+  int shift=0, index=0, numIndices=0;
+  long long baseRow=0, blockRow=0;
   int maxNNZs = maxIndices*maxBlockCols;
-  std::vector<int> newIndices(maxNNZs);  // Make as large as the combined maximum of indices and column blocks
+  std::vector<GO> newIndices(maxNNZs);  // Make as large as the combined maximum of indices and column blocks
 
   //Construct block graph based on  [All graphs are the same, so only one needs to be made]
-  const Parallel::EpetraParMap& e_blockMap = dynamic_cast<const Parallel::EpetraParMap&>(blockMap);
+  const Parallel::TpetraParMap& e_blockMap = dynamic_cast<const Parallel::TpetraParMap&>(blockMap);
  
-  Teuchos::RCP<Epetra_CrsGraph> newEpetraGraph = Teuchos::rcp(new Epetra_CrsGraph( Copy, *e_blockMap.petraMap(), maxNNZs ));
+  Teuchos::RCP<Tpetra::CrsGraph<LO,GO,Node>> newTpetraGraph = Teuchos::rcp(new Tpetra::CrsGraph<LO,GO,Node>(e_blockMap.tpetraMap(), maxNNZs));
   
   for( int j = 0; j < numMyBaseRows; ++j )
   {
@@ -522,13 +564,14 @@ Teuchos::RCP<Graph> createBlockGraph( int offset, std::vector<std::vector<int> >
       }
 
       // Insert entire row for all blocks.
-      newEpetraGraph->InsertGlobalIndices( blockRow, numBlockCols*numIndices, &newIndices[0] );
+      Teuchos::ArrayView<const GO> indicesView(newIndices.data(), numBlockCols*numIndices);
+      newTpetraGraph->insertGlobalIndices( blockRow, indicesView );
     }
   }
-  newEpetraGraph->FillComplete();
-  newEpetraGraph->OptimizeStorage();
+  newTpetraGraph->fillComplete();
+  // optimizeStorage() not available in Tpetra::CrsGraph
 
-  Teuchos::RCP<Graph> newGraph = Teuchos::rcp( new EpetraGraph( newEpetraGraph ) );
+  Teuchos::RCP<Graph> newGraph = Teuchos::rcp( new TpetraGraph( newTpetraGraph ) );
  
   return newGraph;
 }
@@ -550,22 +593,22 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
    // will be used to generate new parallel maps for the block system.
 
    // Get the current number of entries owned by this processor and globally.
-   int localBlockSize = pmap.numLocalEntities();
-   int globalBlockSize = pmap.numGlobalEntities();
+   int localBlockSize = static_cast<int>(pmap.numLocalEntities());
+   long long globalBlockSize = pmap.numGlobalEntities();
 
    // Get the index base from the original maps
    int BaseIndex = pmap.indexBase();
 
    // Determine size of block maps
    int erfNumHarms = 2*numHarmonics;
-   int numGlobalElements = erfNumHarms*globalBlockSize;
+   int numGlobalElements = static_cast<int>(erfNumHarms*globalBlockSize);
    int numLocalElements = erfNumHarms*localBlockSize;
-   std::vector<int> newGIDs( numLocalElements );
+   std::vector<long long> newGIDs( numLocalElements );
 
    // Determine GIDs for block maps
    for (int i=0; i<localBlockSize; i++)
    {
-     int gid = pmap.localToGlobalIndex( i );
+     long long gid = pmap.localToGlobalIndex( i );
 
      for (int numharms=0; numharms<erfNumHarms; numharms++)
      {
@@ -576,12 +619,12 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
    // Find which processor has the maximum global ID.
    // NOTE:  In some cases the "last processor" does not have the largest, or any, IDs assigned to it.
    int maxProc = -1;
-   std::vector<int> augmentedGIDs;
+   std::vector<long long> augmentedGIDs;
 
    // Add the augmented rows to the final processor (assume there aren't too many of these rows)
    if (augmentRows)
    {
-     int maxGID = pmap.maxGlobalEntity();
+     long long maxGID = pmap.maxGlobalEntity();
      if ( pmap.globalToLocalIndex( maxGID ) >= 0 ) 
        maxProc = pmap.pdsComm().procID();
     
@@ -602,8 +645,10 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
    numGlobalElements += augmentRows;
 
    // Create new maps for the block system 
+   long long llNGE = static_cast<long long>(numGlobalElements);
+   long long llNLE = static_cast<long long>(numLocalElements);
    Teuchos::RCP<Parallel::ParMap> blockMap = 
-     Teuchos::rcp(Parallel::createPDSParMap(numGlobalElements, numLocalElements, newGIDs, BaseIndex, pmap.pdsComm()));
+     Teuchos::rcp(Parallel::createPDSParMap(llNGE, llNLE, newGIDs, BaseIndex, pmap.pdsComm()));
 
    // Now capture the LIDs of the augmented rows.
    if ( maxProc >= 0 )
@@ -642,7 +687,7 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
 
    // Get the current number of entries owned by this processor and globally.
    // Subtract 1 from the overlap maps for the ground node.
-   int oLocalBlockSize = omap.numLocalEntities();
+   int oLocalBlockSize = static_cast<int>(omap.numLocalEntities());
    if ( omap.indexBase() == -1 )
      oLocalBlockSize--;
 
@@ -653,12 +698,12 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
    int erfNumHarms = 2*numHarmonics;
    int numGlobalElements = -1;
    int numLocalElements = erfNumHarms*oLocalBlockSize;
-   std::vector<int> newGIDs( numLocalElements );
+   std::vector<long long> newGIDs( numLocalElements );
 
    // Determine GIDs for block maps
    for (int i=0; i<oLocalBlockSize; i++)
    {
-     int gid = omap.localToGlobalIndex( i );
+     long long gid = omap.localToGlobalIndex( i );
 
      for (int numharms=0; numharms<erfNumHarms; numharms++)
      {
@@ -669,13 +714,13 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
    // Find which processor has the maximum global ID.
    // NOTE:  In some cases the "last processor" does not have the largest, or any, IDs assigned to it.
    int maxProc = -1;
-   std::vector<int> augmentedGIDs;
-   int maxGlobalElement = erfNumHarms*pmap.numGlobalEntities();
+   std::vector<long long> augmentedGIDs;
+   long long maxGlobalElement = erfNumHarms*pmap.numGlobalEntities();
 
    // Add the augmented rows to the final processor (assume there aren't too many of these rows)
    if (augmentRows)
    {
-     int maxGID = pmap.maxGlobalEntity();
+     long long maxGID = pmap.maxGlobalEntity();
      if ( pmap.globalToLocalIndex( maxGID ) >= 0 ) 
        maxProc = pmap.pdsComm().procID();
  
@@ -693,8 +738,10 @@ Teuchos::RCP<Parallel::ParMap> createBlockFreqERFParMap( int numHarmonics, const
    }
 
    // Create new maps for the block system 
+   long long llNGE = static_cast<long long>(numGlobalElements);
+   long long llNLE = static_cast<long long>(numLocalElements);
    Teuchos::RCP<Parallel::ParMap> blockMap = 
-     Teuchos::rcp(Parallel::createPDSParMap(numGlobalElements, numLocalElements, newGIDs, BaseIndex, pmap.pdsComm()));
+     Teuchos::rcp(Parallel::createPDSParMap(llNGE, llNLE, newGIDs, BaseIndex, pmap.pdsComm()));
 
    // Now capture the GIDs of the augmented rows.
    if (augmentRows)
@@ -731,15 +778,15 @@ void computePermutedDFT(N_UTL_DFTInterfaceDecl<std::vector<double> > & dft,
   int blockCount = xt.blockCount();
   int localN = xt.block(0).localLength();
 
-  // It's necessary to get the blockmap from Epetra because the Parallel::ParMap is not always guaranteed to be valid.
-  const EpetraVectorAccess* e_xtb = dynamic_cast<const EpetraVectorAccess *>( &xt.block(0) );  
-  Epetra_BlockMap blockMap = e_xtb->epetraObj().Map();
+  // Get the Tpetra map from the TpetraVector wrapper (which now wraps Tpetra::MultiVector).
+  const TpetraVectorAccess* e_xtb = dynamic_cast<const TpetraVectorAccess *>( &xt.block(0) );
+  Teuchos::RCP<const TpetraMap> blockMap = e_xtb->tpetraObj().getMap();
 
   // Obtain registered vectors with the DFT interface.
   Teuchos::RCP< std::vector<double> > inputSignal, outputSignal;
   dft.getDFTVectors( inputSignal, outputSignal );
 
-  int dftScalar = dft.getScalar(); 
+  int dftScalar = dft.getScalar();
 
   // Loop through all the solution variables and compute the DFT of each variable.
   if ( lids )
@@ -752,7 +799,7 @@ void computePermutedDFT(N_UTL_DFTInterfaceDecl<std::vector<double> > & dft,
       lid = (*lids)[j];
 
     // Get the global id for this variable.
-    int gid = blockMap.GID(lid);
+    GO gid = blockMap->getGlobalElement(lid);
 
     Vector& freqVecRef = xf->block(gid);
 
@@ -792,20 +839,20 @@ void computePermutedDFT2(N_UTL_DFTInterfaceDecl<std::vector<double> > & dft,
   int blockCount = xt.blockCount();
   int localN = xt.block(0).localLength();
 
-  // It's necessary to get the blockmap from Epetra because the Parallel::ParMap is not always guaranteed to be valid.
-  const EpetraVectorAccess* e_xtb = dynamic_cast<const EpetraVectorAccess *>( &xt.block(0) );  
-  Epetra_BlockMap blockMap = e_xtb->epetraObj().Map();
+  // Get the Tpetra map from the TpetraVector wrapper (which now wraps Tpetra::MultiVector).
+  const TpetraVectorAccess* e_xtb = dynamic_cast<const TpetraVectorAccess *>( &xt.block(0) );
+  Teuchos::RCP<const TpetraMap> blockMap = e_xtb->tpetraObj().getMap();
 
   // Obtain registered vectors with the DFT interface.
   Teuchos::RCP< std::vector<double> > inputSignal, outputSignal;
   dft.getDFTVectors( inputSignal, outputSignal );
 
-  int dftScalar = dft.getScalar(); 
+  int dftScalar = dft.getScalar();
 
   for (int j=0; j<localN; j++)
   {
     // Get the global id for this variable.
-    int gid = blockMap.GID(j);
+    GO gid = blockMap->getGlobalElement(j);
 
     Vector& freqVecRef = xf->block(gid);
 
@@ -852,9 +899,9 @@ void computePermutedIFT(N_UTL_DFTInterfaceDecl<std::vector<double> > & dft,
   int N = xf.block(0).globalLength();
   int localBC = xt->block(0).localLength();
 
-  // It's necessary to get the blockmap from Epetra because the Parallel::ParMap is not always guaranteed to be valid.
-  const EpetraVectorAccess* e_xtb = dynamic_cast<const EpetraVectorAccess *>( &xt->block(0) );  
-  Epetra_BlockMap blockMap = e_xtb->epetraObj().Map();
+  // Get the Tpetra map from the TpetraVector wrapper (which now wraps Tpetra::MultiVector).
+  const TpetraVectorAccess* e_xtb = dynamic_cast<const TpetraVectorAccess *>( &xt->block(0) );
+  Teuchos::RCP<const TpetraMap> blockMap = e_xtb->tpetraObj().getMap();
 
   // Register input and output signals for the IFT.
   Teuchos::RCP< std::vector<double> > inputSignal, outputSignal;
@@ -878,7 +925,7 @@ void computePermutedIFT(N_UTL_DFTInterfaceDecl<std::vector<double> > & dft,
       lid = (*lids)[j];
 
     // Get the global id for this variable.
-    int gid = blockMap.GID(lid);
+    GO gid = blockMap->getGlobalElement(lid);
 
     Vector& freqVecRef = xf.block(gid);
 

@@ -63,7 +63,29 @@
 
 #undef HAVE_INTTYPES_H
 #undef HAVE_STDINT_H
-#include <Trilinos_Util.h>
+// Trilinos_Util_coocsr removed in Trilinos 17 — using local cooToCsr helper
+static void cooToCsr(int numRows, int numEntries,
+    const double *values, const int *rowIdx, const int *colIdx,
+    double *valuesOut, int *colIdxOut, int *rowPtrOut)
+{
+  for (int i = 0; i < numRows; ++i) rowPtrOut[i] = 0;
+  for (int i = 0; i < numEntries; ++i) rowPtrOut[rowIdx[i]]++;
+  int sum = 0;
+  for (int i = 0; i < numRows; ++i) {
+    int count = rowPtrOut[i];
+    rowPtrOut[i] = sum;
+    sum += count;
+  }
+  rowPtrOut[numRows] = numEntries;
+  for (int i = 0; i < numEntries; ++i) {
+    int dest = rowPtrOut[rowIdx[i]]++;
+    colIdxOut[dest] = colIdx[i];
+    valuesOut[dest] = values[i];
+  }
+  for (int i = numRows - 1; i > 0; --i)
+    rowPtrOut[i] = rowPtrOut[i-1];
+  rowPtrOut[0] = 0;
+}
 
 namespace Xyce {
 namespace Device {

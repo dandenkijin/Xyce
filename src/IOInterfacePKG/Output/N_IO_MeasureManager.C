@@ -1004,7 +1004,7 @@ void Manager::remeasure(
 
   // create an Linear::Vector to hold the data from the file.  This is
   // needed to support getPrintValue_ for evaluating the measure functions.
-  std::vector<int> lbMap;
+  std::vector<long long> lbMap;
   if (Parallel::rank(pds_comm.comm()) == 0)
   {
     numLocalVars = numVars;
@@ -1070,7 +1070,9 @@ void Manager::remeasure(
   // this safeBarrier will cause remeasure to error out if any of the MeasureOps are invalid.
   Report::safeBarrier(pds_comm.comm());
 
-  Teuchos::RCP<Parallel::ParMap> aParMap = Teuchos::rcp( Parallel::createPDSParMap(numVars, numLocalVars, lbMap, 0, pds_comm) );
+  long long llNumVars = static_cast<long long>(numVars);
+  long long llNumLocalVars = static_cast<long long>(numLocalVars);
+  Teuchos::RCP<Parallel::ParMap> aParMap = Teuchos::rcp( Parallel::createPDSParMap(llNumVars, llNumLocalVars, lbMap, 0, pds_comm) );
   Teuchos::RCP<Linear::Vector> varValuesVec = Teuchos::rcp( Linear::createVector(*aParMap) );
   varValuesVec->putScalar(0);
   

@@ -22,9 +22,9 @@
 
 //-----------------------------------------------------------------------------
 //
-// Purpose        : interface to preconditioner
+// Purpose        : interface to Ifpack2 preconditioner
 //
-// Special Notes  :
+// Special Notes  : Migrated from Ifpack to Ifpack2 for Trilinos 17.x compatibility.
 //
 // Creator        : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
 //
@@ -43,23 +43,34 @@
 
 #include <N_LAS_Preconditioner.h>
 #include <N_LAS_Problem.h>
-#include <N_LAS_EpetraProblem.h>
+#include <N_LAS_TpetraProblem.h>
+#include <N_LAS_TpetraMultiVector.h>
+#include <N_LAS_TpetraHelpers.h>
 
-// ----------  Fwd Declares     ----------
+// ---------- Trilinos Includes ----------
 
-class Epetra_Operator;
-
-class Ifpack_Preconditioner;
-class Ifpack_CrsRiluk;
-class Ifpack_IlukGraph;
+#include <Ifpack2_Factory.hpp>
+#include <Ifpack2_Preconditioner.hpp>
+#include <Kokkos_Core.hpp>
+#include <Tpetra_KokkosCompat_ClassicNodeAPI_Wrapper.hpp>
+#include <Tpetra_CrsMatrix.hpp>
+#include <Tpetra_MultiVector.hpp>
 
 namespace Xyce {
 namespace Linear {
 
+using Scalar = double;
+using LO = int;
+using GO = long long;
+using Node = Tpetra::KokkosCompat::KokkosDeviceWrapperNode<Kokkos::Serial>;
+
+using TpetraCrsMatrix = Tpetra::CrsMatrix<Scalar,LO,GO,Node>;
+using TpetraMultiVector = Tpetra::MultiVector<Scalar,LO,GO,Node>;
+
 //-----------------------------------------------------------------------------
 // Class         : IfpackPrecond
-// Purpose       : interface to ifpack preconditioner
-// Special Notes :
+// Purpose       : interface to Ifpack2 preconditioner
+// Special Notes : Migrated from Ifpack to Ifpack2 for Trilinos 17.x
 // Creator       : Heidi Thornquist, SNL, Electrical & Microsystem Modeling
 // Creation Date : 09/27/07
 //-----------------------------------------------------------------------------
@@ -93,15 +104,15 @@ public:
   // Apply the preconditioner; y = M*x.
   int apply( MultiVector & x, MultiVector & y );
 
-  // Return the preconditioner as an Epetra_Operator object.
-  Teuchos::RCP<Epetra_Operator> epetraObj() { return epetraPrec_; }
+  // Return the preconditioner as a Tpetra::Operator object.
+  Teuchos::RCP<TpetraOperator> tpetraObj() { return ifpack2Precond_; }
 
 private:
 
   // Indicate whether the old or new Ifpack factory interface is being used.
   bool useFactory_;
 
-  // If the factory is used, which preconditioner should be used.
+  // Preconditioner type name
   std::string ifpackType_;
 
   // Diagonal perturbation, if necessary, to compute better conditioned preconditioner.
@@ -128,18 +139,11 @@ private:
   static const double rThresh_default_;
   static const double aThresh_default_;
 
-  // Old Ifpack preconditioning classes.
-  Teuchos::RCP<Ifpack_IlukGraph> ilukGraph_;
-  Teuchos::RCP<Ifpack_CrsRiluk>  rILUK_;
-
-  // New Ifpack abstract interface to preconditioners.
-  Teuchos::RCP<Ifpack_Preconditioner> ifpackPrecond_;
+  // Ifpack2 preconditioner (Tpetra-based)
+  Teuchos::RCP<Ifpack2::Preconditioner<Scalar,LO,GO,Node>> ifpack2Precond_;
 
   // Current matrix being preconditioned.
-  Teuchos::RCP<EpetraProblem> problem_;
-
-  // Preconditioner as an Epetra_Operator object.
-  Teuchos::RCP<Epetra_Operator> epetraPrec_;
+  Teuchos::RCP<TpetraProblem> problem_;
 
   // Options block.
   Teuchos::RCP<Util::OptionBlock> options_;
