@@ -11,6 +11,7 @@ libParallelDist_la_SOURCES = \
   N_PDS_TpetraMPIComm.C \
   N_PDS_TpetraSerialComm.C \
   N_PDS_TpetraParMap.C \
+  N_PDS_TpetraHelpers.C \
   N_PDS_Node.C \
   N_PDS_fwd.h \
   N_PDS_ParallelMachine.h \
@@ -25,6 +26,7 @@ libParallelDist_la_SOURCES = \
   N_PDS_TpetraMPIComm.h \
   N_PDS_TpetraSerialComm.h \
   N_PDS_TpetraParMap.h \
+  N_PDS_TpetraHelpers.h \
   N_PDS_PackTraits.h \
   N_PDS_Node.h
  
